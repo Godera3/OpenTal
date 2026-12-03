@@ -1,9 +1,9 @@
 # OpenTal Firefox Analysis Extension
 
-A Firefox WebExtension that reads the live Chess.com board, asks the local
-OpenTal engine for analysis, and draws the best move and evaluation on the page.
-Bot games for offline training are collected separately from Chess.com's
-read-only PubAPI.
+A Firefox WebExtension that reads the live Chess.com **or Lichess.org** board,
+asks the local OpenTal engine for analysis, and draws the best move and
+evaluation on the page. Bot games for offline training are collected separately
+from Chess.com's read-only PubAPI.
 
 Status: **first working increment** (2026-11-20). The native bridge and
 overlay code exist; the overlay needs to be loaded in Firefox and pointed at
@@ -17,6 +17,18 @@ a Chess.com bot game for a live DOM check.
 3. Open a Chess.com bot game or unrated puzzle. The Tal-gold arrow appears as
    soon as the board is detected. The badge shows `book` for opening-book
    moves or a centipawn/mate score once the engine is searching.
+
+**Lichess.org is supported too** (`https://lichess.org/*`). Same native host,
+same overlay. The board is read from Lichess's chessground DOM. **Lichess's
+fair-play policy is stricter than Chess.com's — read
+`documentation/Lichess-Integration.md` before using it on Lichess.** Short
+version: Lichess permits engine assistance in games vs the Lichess AI and
+prohibits it in every ongoing game against humans and against Lichess Bot
+accounts, and it separately prohibits browser extensions that assist with
+playing moves (only CSS tweaks + official APIs are clearly allowed). This
+read-only extension makes no moves, but no Lichess equivalent of Chess.com's
+"you're free to experiment" carve-out exists; conservative use is the Lichess
+analysis board. Technically verified end-to-end on `lichess.org/analysis`.
 
 Temporary add-ons are removed when Firefox closes; this is deliberate while
 the project is unfinished.
@@ -39,9 +51,17 @@ to the rules above. Since these games and puzzles are not rated or against a
 real person, you are free to experiment with any tools and learn however you
 choose!"
 
-Use this extension only in bot games or unrated puzzles. It must never be
-used in a live game against a human. Sources and exact wording are in
+**Chess.com:** use this extension only in bot games or unrated puzzles. It must
+never be used in a live game against a human. Sources and exact wording are in
 `documentation/Chess-Com-Integration.md`.
+
+**Lichess.org:** Lichess has **no** Chess.com-style carve-out. Engine
+assistance is allowed only in games vs the Lichess AI; it is prohibited in
+every ongoing game against any human, in correspondence, and against Lichess
+Bot accounts, and browser extensions that assist with playing moves are
+separately prohibited (custom CSS + official APIs are allowed). This extension
+is read-only and makes no moves, but conservative use is the Lichess analysis
+board. Full policy quotes and analysis in `documentation/Lichess-Integration.md`.
 
 ## Layout
 

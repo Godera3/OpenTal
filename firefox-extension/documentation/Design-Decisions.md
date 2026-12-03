@@ -3,9 +3,10 @@
 ## Scope of version 1
 
 Build an analysis overlay, not a passive logger and not an autoplayer. The
-extension detects the Chess.com board, sends the position to OpenTal, and
-renders the engine's best move, score and arrow on the page. The player still
-makes every move.
+extension detects the **Chess.com or Lichess.org** board, sends the position
+to OpenTal, and renders the engine's best move, score and arrow on the page.
+The player still makes every move. (Lichess added after reading its stricter
+fair-play policy; see `Lichess-Integration.md`.)
 
 **Added 2026-11-20:** the Tal move must light up on the board **from the very
 beginning of the game**, not only after the first search. OpenTal's internal
@@ -28,7 +29,7 @@ Firefox WebExtensions cannot execute the native `opental` ELF directly. The
 chosen bridge is a native messaging host:
 
 ```
-content script (chess.com DOM)
+content script (chess.com or lichess.org DOM)
     -> background script (extension)
     -> native host (Python, stdin/stdout JSON lines)
     -> OpenTal process (UCI over stdin/stdout)
@@ -61,3 +62,13 @@ above … you are free to experiment with any tools and learn however you
 choose!" (help centre article 8583921). The tool is therefore intended for
 bot games only. Live or rated games against humans are out of scope and must
 never be assisted. It stays local: no distribution, no autoplay, no accounts.
+
+**Lichess (added 2026-12-03, separate and stricter):** Lichess has no
+Chess.com-style "you're free to experiment" carve-out. Engine assistance is
+allowed only in games vs the Lichess AI; prohibited in every ongoing game
+against any human, in correspondence, and against Lichess Bot accounts; and
+browser extensions that assist with playing moves are separately prohibited
+(only CSS/graphical tweaks + official Board/Bot APIs are clearly allowed).
+This extension is read-only and never makes a move, but conservative use on
+Lichess is the analysis board. Full verified quotes in
+`Lichess-Integration.md`.
