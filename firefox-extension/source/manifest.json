@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "OpenTal — Tal Move Overlay",
   "version": "0.1.0",
-  "description": "Shows OpenTal's Tal-style best move on the Chess.com board. For bot games and unrated puzzles only.",
+  "description": "Shows OpenTal's Tal-style best move on the Chess.com and Lichess boards. Chess.com: bot games and unrated puzzles only. Lichess: games vs the Lichess AI and the analysis board only — never in an ongoing game against a human.",
   "browser_specific_settings": {
     "gecko": {
       "id": "opental@local",
@@ -17,7 +17,8 @@
     "storage",
     "tabs",
     "activeTab",
-    "https://www.chess.com/*"
+    "https://www.chess.com/*",
+    "https://lichess.org/*"
   ],
   "background": {
     "scripts": ["background/background.js"],
@@ -25,7 +26,7 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://www.chess.com/*"],
+      "matches": ["https://www.chess.com/*", "https://lichess.org/*"],
       "js": ["content/board-detector.js", "content/overlay.js"],
       "run_at": "document_idle"
     }

@@ -1,4 +1,5 @@
-/* Reads the live Chess.com position. Prefers the site's own game object. */
+/* Reads the live chess-board position. Chess.com: prefers the site's own game
+   object; Lichess (chessground): reads piece DOM. See readFen(). */
 
 (function () {
   // Order matters: a wrapper such as #board-layout-main also contains the
@@ -145,6 +146,130 @@
     return placement + ' ' + turn + ' ' + (castling || '-') + ' - 0 1';
   }
 
+  /* ---- Lichess (chessground) reading ----
+     Lichess has no exposed FEN API on game pages. The board is <cg-board>;
+     pieces are <piece class="white pawn" style="transform: translate(Xpx, Ypx)">,
+     square = boardWidth/8 px. No side-to-move class exists in the DOM, so turn
+     is tracked from single-move transitions (same diff logic as Chess.com),
+     seeded at 'w' from the start position. Castling rights are inferred from
+     king/rook placement; en passant is reported as '-'. These two fields are
+     approximations on Lichess; piece placement and side to move are exact. */
+  const LICHESS_PIECES = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
+
+  function parseTranslate(style) {
+    const m = /translate\(\s*(-?[\d.]+)(px|%)?\s*(?:,\s*(-?[\d.]+)(px|%)?\s*)?\)/.exec(style || '');
+    if (!m) return null;
+    return {
+      x: parseFloat(m[1]),
+      y: m[3] != null ? parseFloat(m[3]) : 0,
+      xPercent: m[2] === '%',
+      yPercent: m[4] === '%'
+    };
+  }
+
+  function lichessFlipped(boardEl) {
+    const wrap = (boardEl.closest && boardEl.closest('.cg-wrap')) || boardEl.parentElement;
+    if (wrap && wrap.classList && wrap.classList.contains('orientation-black')) return true;
+    return !!(document.querySelector('.cg-wrap.orientation-black, .orientation-black'));
+  }
+
+  function lichessCastling(squares) {
+    let rights = '';
+    if (squares[4] === 'K') {
+      if (squares[7] === 'R') rights += 'K';
+      if (squares[0] === 'R') rights += 'Q';
+    }
+    if (squares[60] === 'k') {
+      if (squares[63] === 'r') rights += 'k';
+      if (squares[56] === 'r') rights += 'q';
+    }
+    return rights || '-';
+  }
+
+  function lichessTurn(placement) {
+    if (placement === START_PLACEMENT) return 'w';
+    if (lastFen) {
+      const parts = lastFen.split(' ');
+      const prevPlacement = parts[0];
+      const prevTurn = parts[1] === 'b' ? 'b' : 'w';
+      if (prevPlacement === placement) return prevTurn;
+      // Only flip sides on a clean single-move transition; an arbitrary jump
+      // (Lichess analysis navigation) leaves the side to move unknown.
+      if (deriveUciMove(lastFen, placement + ' x')) return prevTurn === 'w' ? 'b' : 'w';
+      return prevTurn;
+    }
+    return 'w';
+  }
+
+  function fromLichessDom() {
+    const boardEl = document.querySelector('cg-board');
+    if (!boardEl) return null;
+    const rect = boardEl.getBoundingClientRect();
+    const square = rect.width > 0 ? rect.width / 8 : (rect.height > 0 ? rect.height / 8 : 0);
+    if (!square) return null;
+    const flipped = lichessFlipped(boardEl);
+    const squares = new Array(64).fill('');
+
+    boardEl.querySelectorAll('piece').forEach((el) => {
+      const cls = typeof el.className === 'string' ? el.className : '';
+      if (/\bghost\b/.test(cls)) return;
+      const color = /\bwhite\b/.test(cls) ? 'w' : (/\bblack\b/.test(cls) ? 'b' : null);
+      let type = null;
+      for (const name in LICHESS_PIECES) {
+        if (new RegExp('\\b' + name + '\\b').test(cls)) { type = LICHESS_PIECES[name]; break; }
+      }
+      if (!color || !type) return;
+      const style = el.getAttribute('style') || (el.style && el.style.transform) || '';
+      const pos = parseTranslate(style);
+      if (!pos) return;
+      const unitX = pos.xPercent ? 12.5 : square;
+      const unitY = pos.yPercent ? 12.5 : square;
+      let file = Math.round(pos.x / unitX);
+      let rankFromTop = Math.round(pos.y / unitY);
+      let rank;
+      if (flipped) { file = 7 - file; rank = rankFromTop; } else { rank = 7 - rankFromTop; }
+      if (file < 0 || file > 7 || rank < 0 || rank > 7) return;
+      squares[rank * 8 + file] = color === 'w' ? type.toUpperCase() : type;
+    });
+
+    let placement = '';
+    let pieceCount = 0;
+    for (let rank = 7; rank >= 0; rank--) {
+      let empty = 0;
+      for (let file = 0; file < 8; file++) {
+        const piece = squares[rank * 8 + file];
+        if (!piece) {
+          empty++;
+        } else {
+          if (empty) placement += empty;
+          empty = 0;
+          placement += piece;
+          pieceCount++;
+        }
+      }
+      if (empty) placement += empty;
+      if (rank) placement += '/';
+    }
+    if (pieceCount === 0) return null;
+
+    const turn = lichessTurn(placement);
+    return placement + ' ' + turn + ' ' + lichessCastling(squares) + ' - 0 1';
+  }
+
+  /* Returns { fen, source }. Order: site-native bridge, site API, Chess.com DOM,
+     then Lichess chessground DOM. */
+  function readFen() {
+    const bridgeFen = fromBridge();
+    if (bridgeFen) return { fen: bridgeFen, source: 'bridge' };
+    const apiFen = fromSiteApi();
+    if (apiFen) return { fen: apiFen, source: 'api' };
+    const domFen = fromDom();
+    if (domFen) return { fen: domFen, source: 'dom' };
+    const lichessFen = fromLichessDom();
+    if (lichessFen) return { fen: lichessFen, source: 'lichess' };
+    return { fen: null, source: null };
+  }
+
   function domFlipped() {
     const elements = [
       board,
@@ -270,28 +395,30 @@
 
   function current() {
     if (!board || !board.isConnected) findBoard();
-    const fen = fromBridge() || fromSiteApi() || fromDom();
-    if (!fen) return null;
+    const read = readFen();
+    if (!read.fen) return null;
+    const fen = read.fen;
     const flipped = bridgeState && typeof bridgeState.flipped === 'boolean'
       ? bridgeState.flipped
       : domFlipped();
     const turn = bridgeState && bridgeState.turn ? bridgeState.turn : (fen.split(' ')[1] || null);
     const player = bridgeState && bridgeState.player ? bridgeState.player : null;
-    return { fen, flipped, board, revision, turn, player, moves: moveHistory.slice(), source: fromBridge() ? 'bridge' : (fromSiteApi() ? 'api' : 'dom') };
+    return { fen, flipped, board, revision, turn, player, moves: moveHistory.slice(), source: read.source };
   }
 
   function tick(force) {
     if (dragging && !force) return;
     const stateWithoutMoves = (() => {
       if (!board || !board.isConnected) findBoard();
-      const fen = fromBridge() || fromSiteApi() || fromDom();
-      if (!fen) return null;
+      const read = readFen();
+      if (!read.fen) return null;
+      const fen = read.fen;
       const flipped = bridgeState && typeof bridgeState.flipped === 'boolean'
         ? bridgeState.flipped
         : domFlipped();
       const turn = bridgeState && bridgeState.turn ? bridgeState.turn : (fen.split(' ')[1] || null);
       const player = bridgeState && bridgeState.player ? bridgeState.player : null;
-      return { fen, flipped, board, revision, turn, player, source: fromBridge() ? 'bridge' : (fromSiteApi() ? 'api' : 'dom') };
+      return { fen, flipped, board, revision, turn, player, source: read.source };
     })();
     if (!stateWithoutMoves || stateWithoutMoves.fen === lastFen) return;
     updateMoveHistory(lastFen, stateWithoutMoves.fen);
