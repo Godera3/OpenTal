@@ -1,0 +1,64 @@
+# OpenTal profiling results - baseline benchmarks + hotspot report
+# Task: t_f95b2936 (profiler)  |  branch: wt/t_f95b2936  |  base commit: a44a784 (main)
+#
+# Methodology
+# -----------
+# 1. Baseline: `make clean && make` (g++ -std=c++14 -O3 -DUSE_THREADS -march=native)
+#    on main commit a44a784. Benchmark script testing/bench.sh runs each position
+#    through UCI (uci / setoption UseBook false / isready / position / go movetime
+#    / quit with quit delayed past movetime so the search runs its full allocation)
+#    and parses the `info depth N time T nodes N nps N ...` lines.
+# 2. Hotspots: `perf record -g` could NOT be used:
+#    kernel.perf_event_paranoid = 4 and no CAP_PERFMON/CAP_SYS_ADMIN available to
+#    unprivileged user, so perf_event_open is blocked for all events.
+#    Substitute: gprof flat profile (-pg -g, same -O3 -march=native flags), same
+#    workload (startpos, UseBook=false, go movetime 10000). gprof samples at 100 Hz;
+#    profile totals 10.01 s ~= the 10 s movetime, confirming a CPU-bound search
+#    (strace -c: 0.056 s syscall time over a 12 s run).
+#
+# ------------------------------------------------------------------------------
+# BASELINE RESULTS (movetime 5000 ms, UseBook=false, single threaded default)
+# ------------------------------------------------------------------------------
+# position              mt=ms depth time=s nps@depth   peak_nps    nodes       wall=s
+# startpos              mt=5000 depth=14  time=4356s  nps@depth=1253826 peak_nps=1352592 nodes=5461669   wall=7.01s
+# kiwipete              mt=5000 depth=12  time=4227s  nps@depth=1311647 peak_nps=1311647 nodes=5544332   wall=7.01s
+# queen_pseudo_sack     mt=5000 depth=16  time=4067s  nps@depth=1593290 peak_nps=1631543 nodes=6479913   wall=7.01s
+# exchange_sack         mt=5000 depth=14  time=3953s  nps@depth=1477630 peak_nps=1708500 nodes=5841073   wall=7.01s
+# pawn_center           mt=5000 depth=15  time=3177s  nps@depth=1519338 peak_nps=1534366 nodes=4826939   wall=7.01s
+# midgame_black         mt=5000 depth=13  time=2692s  nps@depth=1581816 peak_nps=1617043 nodes=4258249   wall=7.01s
+# both_queens_prise     mt=5000 depth=16  time=4105s  nps@depth=1807223 peak_nps=1807223 nodes=7418652   wall=7.01s
+# TOTAL                 mt=5000ms nodes=39830827 wall=49.00s  (aggregate ~1.50M nps over 26.58 s search time)
+# ------------------------------------------------------------------------------
+# depth = deepest completed iteration; nps@depth = nps at that iteration;
+# peak_nps = max nps over all iterations of the position.
+
+# ------------------------------------------------------------------------------
+# HOTSPOTS - gprof flat profile, startpos, UseBook=false, go movetime 10000
+# (each sample = 0.01 s; total = 10.01 s; self time = CPU% of the function itself)
+# ------------------------------------------------------------------------------
+# rank  function                                self(s)   self%   cumulative%
+# 1     cEngine::NextMove(MOVES*, int*)         1.92      19.05%  19.05%
+# 2     cEngine::EvaluatePieces(POS*, eData*, eColor)  1.12   11.11%  30.16%
+# 3     cEngine::Evaluate(POS*, eData*)         1.10      10.91%  41.07%
+# 4     ChessHeapClass::Retrieve(...)           0.79      7.84%   48.91%
+# 5     cBitBoard::PopFirstBit(unsigned long*)  0.45      4.46%   53.37%
+# 6     cEngine::EvaluateThreats(POS*, eData*, eColor) 0.41   4.07%   57.44%
+# 7     cBitBoard::BishAttacks(unsigned long, int) 0.36    3.57%   61.01%
+# 8     ChessHeapClass::Store(...)              0.34      3.37%   64.38%
+# 9     cEngine::EvaluatePassers(POS*, eData*)  0.31      3.08%   67.46%
+# 10    cBitBoard::RookAttacks(unsigned long, int)   0.30      2.98%   70.44%
+#
+# Next in line: POS::DoMove 0.27s (2.68%), cEngine::Search 0.26s (2.58% self;
+# most search cost flows to NextMove/Evaluate children), POS::Attacked 0.24s,
+# POS::UndoMove 0.23s.
+#
+# Read-through: top-3 (NextMove, EvaluatePieces, Evaluate) = ~41% of CPU;
+# transposition heap Retrieve/Store together ~11%; bitboard attack/scanning
+# primitives (PopFirstBit, BishAttacks, RookAttacks, PopCnt, ShiftFwd, plus
+# Knight/Queen/King/PawnAttacks) ~13%. Move generation/pickup and evaluation
+# dominate; search framework itself (cEngine::Search self) is only 2.58%.
+
+# Perf note: `perf record -g -o /tmp/perf.data` + `perf report --stdio` per task
+# step 5 could not be executed (perf_event_paranoid=4, no privileges). The gprof
+# flat profile above is the substituted hotspot report, same workload and flags.
+# Raw gprof output available in /tmp/opental-gprof (build) if re-runs are needed.
