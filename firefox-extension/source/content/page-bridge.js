@@ -153,7 +153,7 @@
       flipped,
       turn,
       player
-    }, '*');
+    }, window.location.origin);
   }
 
   let scheduled = false;
@@ -163,22 +163,36 @@
     setTimeout(() => { scheduled = false; emit(); }, 120);
   }
 
-  setInterval(() => emit(), 400);
+  setInterval(() => emit(), 250);
   if (document.documentElement) {
     new MutationObserver(scheduleEmit).observe(document.documentElement, {
       childList: true, subtree: true
     });
   }
 
-  window.addEventListener('pointerdown', () => { dragging = true; }, true);
+  // A pointerdown with no matching pointerup would leave `dragging` stuck at
+  // true and the bridge would stop reporting position changes forever.
+  let dragTimer = null;
+  const beginDrag = () => {
+    dragging = true;
+    if (dragTimer) clearTimeout(dragTimer);
+    dragTimer = setTimeout(() => { dragTimer = null; dragging = false; emit(true); }, 1200);
+  };
   const endDrag = () => {
+    if (dragTimer) { clearTimeout(dragTimer); dragTimer = null; }
     if (!dragging) return;
     dragging = false;
     setTimeout(() => emit(true), 30);
     setTimeout(() => emit(true), 180);
   };
+  window.addEventListener('pointerdown', beginDrag, true);
   window.addEventListener('pointerup', endDrag, true);
   window.addEventListener('pointercancel', endDrag, true);
+  window.addEventListener('blur', endDrag, true);
+  document.addEventListener('visibilitychange', endDrag, true);
   window.addEventListener('load', () => emit(true));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) emit(true);
+  });
   emit(true);
 })();

@@ -141,7 +141,7 @@ int cBitBoard::PopFirstBit(U64 *bb) {
 
     U64 bb_local = *bb;
     *bb &= (*bb - 1);
-    return FirstOne(bb_local);
+    return SafeFirstOne(bb_local);
 }
 
 U64 cBitBoard::FillNorth(U64 bb) {

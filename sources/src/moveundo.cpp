@@ -32,7 +32,7 @@ void POS::UndoMove(int move, UNDO *u) {
     mHashKey  = u->mHashKeyUd;
     mPawnKey  = u->mPawnKeyUd;
 
-    mHead--;
+    mHead = (mHead - 1) & 255; // keep in sync with DoMove's masked increment, else mHead hits -1 and the next DoMove writes mRepList[-1] (= mPawnKey)
 
     mPc[fsq] = Pc(sd, ftp);
     mPc[tsq] = NO_PC;
@@ -114,7 +114,7 @@ void POS::UndoNull(UNDO *u) {
 
     mEpSq    = u->mEpSqUd;
     mHashKey = u->mHashKeyUd;
-    mHead--;
+    mHead = (mHead - 1) & 255;
     mRevMoves--;
     mSide = ~mSide;
 }

@@ -10,15 +10,15 @@ the directory containing the `chess` package.
 
 import argparse
 import os
-import random
 import subprocess
 import sys
 import time
+import tempfile
 
 try:
     import chess
 except ImportError:
-    lib = os.environ.get("CHESSLIB", "/tmp/opencode/chesslib")
+    lib = os.environ.get("CHESSLIB", os.path.expanduser("~/.local/lib/chesslib"))
     if os.path.isdir(os.path.join(lib, "chess")):
         sys.path.insert(0, lib)
         import chess
@@ -41,6 +41,7 @@ def resolve_engine(opp_path):
 
 
 # Engine paths are relative to CHESS_ENGINES_DIR.
+# Absolute paths are passed through unchanged.
 OPPONENTS = {
     "stockfish": ("Stockfish 10", "Stockfish/stockfish_10_x64_modern_official"),
     "arasan": ("Arasan 21.4", "Arasan/arasanx-21.4-64-popcnt"),
@@ -67,13 +68,17 @@ class UCIEngine:
         self.cmd("uci")
         while True:
             line = self.proc.stdout.readline()
-            if not line or line.startswith("uciok"):
+            if not line:
+                raise RuntimeError("engine exited during handshake")
+            if line.startswith("uciok"):
                 break
         for key, value in (options or {}).items():
             self.cmd("setoption name %s value %s" % (key, value))
         self.cmd("isready")
         while True:
             line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError("engine exited waiting for readyok")
             if line.startswith("readyok"):
                 break
 
@@ -83,12 +88,20 @@ class UCIEngine:
 
     def bestmove(self, fen, moves, depth):
         if fen:
-            self.cmd("position fen %s moves %s" % (fen, " ".join(moves)))
+            if moves:
+                self.cmd("position fen %s moves %s" % (fen, " ".join(moves)))
+            else:
+                self.cmd("position fen %s" % fen)
         else:
-            self.cmd("position startpos moves %s" % " ".join(moves))
+            if moves:
+                self.cmd("position startpos moves %s" % " ".join(moves))
+            else:
+                self.cmd("position startpos")
         self.cmd("go depth %d" % depth)
         while True:
             line = self.proc.stdout.readline()
+            if not line:  # EOF
+                raise RuntimeError("engine exited during search")
             if line.startswith("bestmove"):
                 return line.split()[1]
 
@@ -134,7 +147,11 @@ def play_game(white, black, start_fen, prefix, depth, max_plies):
     while len(moves) < max_plies and not board.is_game_over(claim_draw=True):
         engine = white if board.turn == chess.WHITE else black
         uci = engine.bestmove(start_fen, prefix + moves, depth)
-        if chess.Move.from_uci(uci) not in board.legal_moves:
+        try:
+            move = chess.Move.from_uci(uci)
+        except ValueError:
+            break
+        if move not in board.legal_moves:
             break
         board.push_uci(uci)
         moves.append(uci)
@@ -239,13 +256,12 @@ def measure(fen, prefix, moves, color, result):
         else:
             board.push(move)
 
-        op = not color
-        shield = sum(1 for sq in chess.SQUARES
-                     if board.piece_type_at(sq) == chess.PAWN
-                     and board.color_at(sq) == op
-                     and chess.square_rank(sq) in (1, 6)
-                     and chess.square_file(sq) in (2, 3, 4, 5))
-        min_shield = min(min_shield, shield)
+    shield = sum(1 for sq in chess.SQUARES
+                 if board.piece_type_at(sq) == chess.PAWN
+                 and board.color_at(sq) == op
+                 and chess.square_rank(sq) in (1, 6)
+                 and chess.square_file(sq) in (2, 3, 4, 5))
+    min_shield = min(min_shield, shield)
 
     end_mat = material(board, color) - material(board, op)
     start_mat = material(start, color) - material(start, op)
@@ -269,6 +285,8 @@ def write_pgn(path, fen, prefix, moves, result, white_name, black_name, event):
     node = game
     for uci in prefix + moves:
         move = chess.Move.from_uci(uci)
+        if move not in board.legal_moves:
+            break
         node = node.add_variation(move)
         board.push(move)
     with open(path, "w", encoding="utf-8") as f:
@@ -330,19 +348,23 @@ def tal_baseline(pgn_path, plies=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--opponent", choices=OPPONENTS, default="stockfish")
+    ap.add_argument("--opponent", choices=sorted(OPPONENTS), default="stockfish")
     ap.add_argument("--games", type=int, default=2, help="games per colour")
     ap.add_argument("--depth", type=int, default=5, help="fixed search depth")
     ap.add_argument("--plies", type=int, default=16,
                     help="Tal-game ply to start positions from")
     ap.add_argument("--pgn", default=os.path.join(ROOT, "testing",
                                                   "tal-reference-games.pgn"))
-    ap.add_argument("--out", default="/tmp/opencode/tal-matches")
-    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--out", default=tempfile.mkdtemp(prefix="tal-matches-"))
     args = ap.parse_args()
 
-    random.seed(args.seed)
     os.makedirs(args.out, exist_ok=True)
+    # Verify output directory ownership
+    if not os.path.samefile(os.path.realpath(args.out), args.out):
+        sys.exit("refusing to write to symlinked output directory: " + args.out)
+    if os.stat(args.out).st_uid != os.getuid():
+        sys.exit("output directory not owned by current user: " + args.out)
+
     positions = load_tal_positions(args.pgn, args.plies, args.games * 2)
     if len(positions) < args.games * 2:
         sys.exit("not enough Tal positions at ply %d" % args.plies)
@@ -353,72 +375,74 @@ def main():
                     {"UseBook": "false", "TalRandom": "false"})
     opp = UCIEngine(opp_full, os.path.dirname(opp_full))
 
-    print("OpenTal 2.0 vs %s | depth %d | %d games/side | Tal positions at ply %d"
-          % (opp_name, args.depth, args.games, args.plies))
-    baseline = tal_baseline(args.pgn)
-    segment = tal_baseline(args.pgn, args.plies)
-    if baseline:
-        print("Tal full games: %.2f true sacs/g %.2f checks/g "
-              "%.2f captures/g %.2f storms/g %.2f fwd/own move"
-              % (baseline["sacs"], baseline["checks"], baseline["captures"],
-                 baseline["storms"], baseline["fwd"]))
-    if segment:
-        print("Tal from ply %d (phase-matched): %.2f true sacs/g %.2f checks/g "
-              "%.2f captures/g %.2f storms/g %.2f fwd/own move, "
-              "sac->check within5=%.0f%%"
-              % (args.plies, segment["sacs"], segment["checks"],
-                 segment["captures"], segment["storms"], segment["fwd"],
-                 100.0 * segment["follow5"] / max(1, segment["sacs_total"])))
-        print("Tal per own move (%d moves): sacs=%.3f checks=%.3f "
-              "captures=%.3f storms=%.3f"
-              % (segment["own_moves"], segment["sac_pm"], segment["check_pm"],
-                 segment["capture_pm"], segment["storm_pm"]))
+    try:
+        print("OpenTal 2.0 vs %s | depth %d | %d games/side | Tal positions at ply %d"
+              % (opp_name, args.depth, args.games, args.plies))
+        baseline = tal_baseline(args.pgn)
+        segment = tal_baseline(args.pgn, args.plies)
+        if baseline:
+            print("Tal full games: %.2f true sacs/g %.2f checks/g "
+                  "%.2f captures/g %.2f storms/g %.2f fwd/own move"
+                  % (baseline["sacs"], baseline["checks"], baseline["captures"],
+                     baseline["storms"], baseline["fwd"]))
+        if segment:
+            print("Tal from ply %d (phase-matched): %.2f true sacs/g %.2f checks/g "
+                  "%.2f captures/g %.2f storms/g %.2f fwd/own move, "
+                  "sac->check within5=%.0f%%"
+                  % (args.plies, segment["sacs"], segment["checks"],
+                     segment["captures"], segment["storms"], segment["fwd"],
+                     100.0 * segment["follow5"] / max(1, segment["sacs_total"])))
+            print("Tal per own move (%d moves): sacs=%.3f checks=%.3f "
+                  "captures=%.3f storms=%.3f"
+                  % (segment["own_moves"], segment["sac_pm"], segment["check_pm"],
+                     segment["capture_pm"], segment["storm_pm"]))
 
-    totals = dict(sacs=0, checks=0, captures=0, storms=0, fwd_sum=0,
-                  fwd_moves=0, follow3=0, follow5=0, liquidated=0, games=0)
-    for n in range(args.games * 2):
-        fen, prefix, wname, bname = positions[n]
-        tal_white = (n % 2 == 0)
-        white, black = (tal, opp) if tal_white else (opp, tal)
-        wn = "OpenTal 2.0" if tal_white else opp_name
-        bn = opp_name if tal_white else "OpenTal 2.0"
-        moves, result = play_game(white, black, fen, prefix, args.depth, 160)
-        colour = chess.WHITE if tal_white else chess.BLACK
-        m = measure(fen, prefix, moves, colour, result)
-        totals["games"] += 1
-        for key in totals:
-            if key in m:
-                totals[key] += m[key]
-        path = os.path.join(args.out, "game%02d_%s.pgn" %
-                            (n + 1, "tal-white" if tal_white else "tal-black"))
-        write_pgn(path, fen, prefix, moves, result, wn, bn,
-                  "Tal-style probe vs %s" % opp_name)
-        print("game %2d %-10s result=%s plies=%3d sacs=%d checks=%d "
-              "follow3=%d shield=%d endMat=%+d"
-              % (n + 1, "W" if tal_white else "B", result, len(moves),
-                 m["sacs"], m["checks"], m["follow3"],
-                 m["min_shield"], m["end_mat"]))
+        totals = dict(sacs=0, checks=0, captures=0, storms=0, fwd_sum=0,
+                      fwd_moves=0, follow3=0, follow5=0, liquidated=0, games=0)
+        for n in range(args.games * 2):
+            fen, prefix, wname, bname = positions[n]
+            tal_white = (n % 2 == 0)
+            white, black = (tal, opp) if tal_white else (opp, tal)
+            wn = "OpenTal 2.0" if tal_white else opp_name
+            bn = opp_name if tal_white else "OpenTal 2.0"
+            moves, result = play_game(white, black, fen, prefix, args.depth, 160)
+            colour = chess.WHITE if tal_white else chess.BLACK
+            m = measure(fen, prefix, moves, colour, result)
+            totals["games"] += 1
+            for key in totals:
+                if key in m:
+                    totals[key] += m[key]
+            path = os.path.join(args.out, "game%02d_%s.pgn" %
+                                (n + 1, "tal-white" if tal_white else "tal-black"))
+            write_pgn(path, fen, prefix, moves, result, wn, bn,
+                      "Tal-style probe vs %s" % opp_name)
+            print("game %2d %-10s result=%s plies=%3d sacs=%d checks=%d "
+                  "follow3=%d shield=%d endMat=%+d"
+                  % (n + 1, "W" if tal_white else "B", result, len(moves),
+                     m["sacs"], m["checks"], m["follow3"],
+                     m["min_shield"], m["end_mat"]))
 
-    g = totals["games"]
-    own = max(1, totals["fwd_moves"])
-    print("\nOpenTal (%d games): true sacs=%.2f/g checks=%.2f/g captures=%.2f/g "
-          "storms=%.2f/g fwd=%.2f/own move, sac->check within3=%.0f%% "
-          "within5=%.0f%%, attacker-liquidation=%.0f%%" %
-          (g, totals["sacs"] / g, totals["checks"] / g,
-           totals["captures"] / g, totals["storms"] / g,
-           totals["fwd_sum"] / own,
-           100.0 * totals["follow3"] / max(1, totals["sacs"]),
-           100.0 * totals["follow5"] / max(1, totals["sacs"]),
-           100.0 * totals["liquidated"] / max(1, totals["sacs"])))
-    print("OpenTal per own move (%d moves): sacs=%.3f checks=%.3f "
-          "captures=%.3f storms=%.3f" %
-          (own, totals["sacs"] / own, totals["checks"] / own,
-           totals["captures"] / own, totals["storms"] / own))
-    print("Result is reported but NOT used to judge the engine - engines do "
-          "not get rattled by sacrifices the way people do.")
-    print("PGNs: %s" % args.out)
-    tal.close()
-    opp.close()
+        g = totals["games"]
+        own = max(1, totals["fwd_moves"])
+        print("\nOpenTal (%d games): true sacs=%.2f/g checks=%.2f/g captures=%.2f/g "
+              "storms=%.2f/g fwd=%.2f/own move, sac->check within3=%.0f%% "
+              "within5=%.0f%%, attacker-liquidation=%.0f%%" %
+              (g, totals["sacs"] / g, totals["checks"] / g,
+               totals["captures"] / g, totals["storms"] / g,
+               totals["fwd_sum"] / own,
+               100.0 * totals["follow3"] / max(1, totals["sacs"]),
+               100.0 * totals["follow5"] / max(1, totals["sacs"]),
+               100.0 * totals["liquidated"] / max(1, totals["sacs"])))
+        print("OpenTal per own move (%d moves): sacs=%.3f checks=%.3f "
+              "captures=%.3f storms=%.3f" %
+              (own, totals["sacs"] / own, totals["checks"] / own,
+               totals["captures"] / own, totals["storms"] / own))
+        print("Result is reported but NOT used to judge the engine - engines do "
+              "not get rattled by sacrifices the way people do.")
+        print("PGNs: %s" % args.out)
+    finally:
+        tal.close()
+        opp.close()
 
 
 if __name__ == "__main__":

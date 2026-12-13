@@ -67,6 +67,7 @@ SPIN_OPTIONS = {
     "Threads": (1, 8),
     "MultiPV": (1, 12),
 }
+COMBO_OPTIONS = {"Style"}
 
 
 def parse_option(name, value):
@@ -82,6 +83,10 @@ def parse_option(name, value):
         if number < low or number > high:
             raise ValueError(name + " out of range")
         return str(number)
+    if name in COMBO_OPTIONS:
+        if isinstance(value, str) and value in {"tal", "morphy", "capablanca", "fischer", "petrosian"}:
+            return value
+        raise ValueError("invalid style for " + name)
     raise ValueError("unknown option: " + name)
 
 
@@ -93,6 +98,14 @@ class EngineBridge:
         self.stdout_queue = None
         self.reader_thread = None
         self.stdin_lock = threading.Lock()
+        # Serializes every "write commands + read engine replies" sequence.
+        # Without it, configure() (main thread) and _run_search() (worker
+        # thread) steal each other's lines from stdout_queue, a _wait_ready
+        # then times out, and the except path _kill()s a healthy engine
+        # mid-search -> "OpenTal engine exited during search".
+        # Lock order: io_lock -> stdin_lock. _handshake/_wait_ready/_collect/
+        # _start/_ensure must only be called with io_lock held.
+        self.io_lock = threading.Lock()
         self.generation = 0
         self.requests = queue.Queue()
         self.movetime = 250
@@ -169,17 +182,6 @@ class EngineBridge:
             return ""
         return line  # str or None (EOF)
 
-    def _drain_lines(self, max_wait=0.0):
-        end = time.monotonic() + max_wait
-        while True:
-            timeout = max(0.0, end - time.monotonic())
-            line = self._readline(timeout)
-            if line == "":
-                break
-            if line is None:
-                break
-            yield line
-
     def _wait_ready(self, timeout):
         self._uci("isready")
         end = time.monotonic() + timeout
@@ -240,23 +242,35 @@ class EngineBridge:
         if search_mode not in ("time", "depth"):
             search_mode = self.search_mode
 
+        # Tal-only switches do not apply to the other personalities: Tal
+        # randomness would make a positional style (Petrosian, Capablanca)
+        # play random moves. Force them off.
+        options = dict(options or {})
+        if options.get("Style", "tal") != "tal":
+            options["TalRandom"] = False
+
         self.generation += 1
-        self.stop()
-        self._ensure()
-        try:
-            self._apply_options(options)
-            self.movetime = movetime
-            self.depth = depth
-            self.search_mode = search_mode
-            self._wait_ready(15)
-        except Exception:
-            self._start()
-            if options:
+        self.stop()  # aborts any in-flight search so we get the lock quickly
+        with self.io_lock:
+            self._ensure()
+            try:
                 self._apply_options(options)
-            self.movetime = movetime
-            self.depth = depth
-            self.search_mode = search_mode
-            self._wait_ready(15)
+                self.movetime = movetime
+                self.depth = depth
+                self.search_mode = search_mode
+                self._wait_ready(15)
+            except Exception:
+                # Only restart if the engine is actually dead. Killing a
+                # healthy engine here races with the worker's search and
+                # produces "exited during search".
+                if not self._alive():
+                    self._start()
+                if options:
+                    self._apply_options(options)
+                self.movetime = movetime
+                self.depth = depth
+                self.search_mode = search_mode
+                self._wait_ready(15)
         return {
             "type": "configured",
             "options": self.configured,
@@ -274,6 +288,15 @@ class EngineBridge:
                     self.proc.stdin.flush()
                 except Exception:
                     pass
+            # Drain whatever the engine still emits for the aborted search so
+            # it cannot be mistaken for the bestmove of the next search.
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline:
+                line = self._readline(0.05)
+                if line is None:
+                    break
+                if line.strip().startswith("bestmove"):
+                    break
 
     def analyse(self, msg):
         fen = clean_token(msg.get("fen", "startpos"), "fen")
@@ -288,6 +311,9 @@ class EngineBridge:
         search_mode = msg.get("searchMode", self.search_mode)
         if search_mode not in ("time", "depth"):
             search_mode = self.search_mode
+        style = msg.get("style", "tal")
+        if style not in {"tal", "morphy", "capablanca", "fischer", "petrosian"}:
+            style = "tal"
 
         if fen == "startpos":
             position = "position startpos"
@@ -298,13 +324,14 @@ class EngineBridge:
 
         self.generation += 1
         self.stop()
-        self.requests.put((self.generation, msg.get("id"), position, search_mode, movetime, depth))
+        self.requests.put((self.generation, msg.get("id"), position, search_mode, movetime, depth, style))
 
     def _collect(self, gen, mode, value):
         found = {}
         best = None
         if mode == "depth":
-            deadline = time.monotonic() + 120
+            # Configurable timeout for depth searches (default 30s instead of 120s)
+            deadline = time.monotonic() + 30
         else:
             deadline = time.monotonic() + value / 1000 + 8
         while time.monotonic() < deadline:
@@ -336,25 +363,32 @@ class EngineBridge:
                 return found, best
         return found, best
 
-    def _run_search(self, gen, position, search_mode, movetime, depth):
-        self._ensure()
-        self._uci("ucinewgame")
-        self._uci(position)
-        self._wait_ready(15)
-        if search_mode == "depth":
-            self._uci("go depth " + str(depth))
-            return self._collect(gen, "depth", depth)
-        else:
-            self._uci("go movetime " + str(movetime))
-            return self._collect(gen, "time", movetime)
+    def _run_search(self, gen, position, search_mode, movetime, depth, style):
+        with self.io_lock:
+            self.stop()  # abort anything stale still running
+            self._ensure()
+            self._uci("ucinewgame")
+            self._uci(position)
+            self._wait_ready(15)
+            self._uci("setoption name Style value " + style)
+            self._wait_ready(15)
+            if search_mode == "depth":
+                self._uci("go depth " + str(depth))
+                return self._collect(gen, "depth", depth)
+            else:
+                self._uci("go movetime " + str(movetime))
+                return self._collect(gen, "time", movetime)
 
     def _search_loop(self):
         while True:
-            gen, msg_id, position, search_mode, movetime, depth = self.requests.get()
+            gen, msg_id, position, search_mode, movetime, depth, style = self.requests.get()
             if gen != self.generation:
                 continue
             try:
-                found, best = self._run_search(gen, position, search_mode, movetime, depth)
+                found, best = self._run_search(gen, position, search_mode, movetime, depth, style)
+                # A newer request arrived while this search was running: the
+                # result belongs to the previous position and must NOT be
+                # sent - it would draw the old arrow over the new board.
                 if gen != self.generation:
                     continue
                 if best is None and self._alive():
@@ -363,6 +397,8 @@ class EngineBridge:
                     if b2:
                         found.update(f2)
                         best = b2
+                if gen != self.generation:
+                    continue
                 if best is None and not self._alive():
                     raise RuntimeError("OpenTal engine exited during search")
                 if best is None:
@@ -373,8 +409,10 @@ class EngineBridge:
                 if gen != self.generation:
                     continue
                 try:
-                    self._start()
-                    found, best = self._run_search(gen, position, search_mode, movetime, depth)
+                    if not self._alive():
+                        with self.io_lock:
+                            self._start()
+                    found, best = self._run_search(gen, position, search_mode, movetime, depth, style)
                     if gen != self.generation:
                         continue
                     if best is None:

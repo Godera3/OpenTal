@@ -44,6 +44,8 @@ void PrintUciOptions() {
 
     printf("option name TimeBuffer type spin default %d min 0 max 1000\n", Glob.time_buffer);
 
+    printf("option name Style type combo default tal var tal var morphy var capablanca var fischer var petrosian\n");
+
     printf("option name TalMode type check default true\n");  // Pure Tal Mode always on
     printf("option name TalRandom type check default false\n");
 }
@@ -99,10 +101,14 @@ void ParseSetoption(const char *ptr) {
     printf_debug("setoption name: '%s' value: '%s'\n", name, value );
 
     if (strcmp(name, "hash") == 0)                                           {
-        Trans.AllocTrans(atoi(value));
+        int hash_mb = atoi(value);
+        if (hash_mb < 1) hash_mb = 1;
+        if (hash_mb > 4096) hash_mb = 4096;
+        Trans.AllocTrans(hash_mb);
 #ifdef USE_THREADS
     } else if (strcmp(name, "threads") == 0)                                 {
-        Glob.thread_no = (atoi(value));
+        Glob.thread_no = atoi(value);
+        if (Glob.thread_no < 1) Glob.thread_no = 1;
         if (Glob.thread_no > MAX_THREADS) Glob.thread_no = MAX_THREADS;
 
         if (Glob.thread_no != (int)Engines.size()) {
@@ -115,8 +121,10 @@ void ParseSetoption(const char *ptr) {
         Trans.Clear();
     } else if (strcmp(name, "timebuffer") == 0)                              {
         Glob.time_buffer = atoi(value);
-     } else if (strcmp(name, "multipv") == 0)                                {
+    } else if (strcmp(name, "multipv") == 0)                                {
         Glob.multiPv = atoi(value);
+        if (Glob.multiPv < 1) Glob.multiPv = 1;
+        if (Glob.multiPv > MAX_PV) Glob.multiPv = MAX_PV;
 
     // Here starts a block of non-eval options
 
@@ -148,14 +156,32 @@ void ParseSetoption(const char *ptr) {
         Par.hist_limit = -MAX_HIST + ((MAX_HIST * Par.hist_perc) / 100);
         Glob.should_clear = true;
     } else if (strcmp(name, "talmode") == 0)                               {
-        // Kept so Arena can list the option; this edition has no off switch.
-        // Any value, including false, leaves the Tal evaluation active.
-        bool keep_random = Par.tal_random; // InitTalStyle resets defaults
-        Par.InitTalStyle();
-        Par.tal_random = keep_random;
-        printf("info string Tal Mode ON - Pure Mikhail Tal style!\n");
+        // Kept so Arena can list the option; this edition has no off switch -
+        // the Tal evaluation terms (initiative, forest, storm) are part of the
+        // base weights and are active for every personality.
+        //
+        // This must NOT re-initialise the personality: doing so silently
+        // switched the engine back to Tal and threw away the user's chosen
+        // style (Morphy/Capablanca/Fischer/Petrosian).
+        printf("info string Tal Mode ON - Tal evaluation terms active\n");
     } else if (strcmp(name, "talrandom") == 0)                              {
         valuebool(Par.tal_random, value);
+        // Tal randomness changes how the root move is chosen, so the cached
+        // evaluations no longer describe the same search.
+        Trans.Clear();
+        Glob.should_clear = false;
         printf("info string Tal Random %s\n", Par.tal_random ? "ON" : "OFF");
+    } else if (strcmp(name, "style") == 0)                                 {
+        Par.SetStyle(value);
+        // The personality changed, so every evaluation cached in the
+        // transposition table was computed with the OLD eval and is now
+        // worthless. Clear the TT right away - waiting until the next `go`
+        // left the previous personality's scores in place, so the new style
+        // searched with the old style's numbers (and could even pick the
+        // old style's move).
+        Trans.Clear();
+        Glob.ClearData();
+        Glob.should_clear = false;
+        printf("info string Style set to %s\n", value);
     }
 }

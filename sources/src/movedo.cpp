@@ -39,9 +39,17 @@ void POS::DoMove(int move, UNDO *u) {
 
     // Update reversible moves counter
 
-    mRepList[mHead++] = mHashKey;
-    if (ftp == P || ttp != NO_TP) mRevMoves = 0;
-    else                          mRevMoves++;
+    mRepList[mHead] = mHashKey;
+    mHead = (mHead + 1) & 255;  // circular buffer, 256 entries
+    // NOTE: mHead must NOT be reset here. UndoMove() does mHead--, so a reset
+    // would make mHead go negative (-1) and write mRepList[-1], corrupting
+    // mPawnKey/mHashKey/mRevMoves/mCFlags. Irreversible moves already reset
+    // mRevMoves, which is what the 50-move rule and repetition scan use.
+    if (ftp == P || ttp != NO_TP) {
+        mRevMoves = 0;
+    } else {
+        mRevMoves++;
+    }
 
     // Update pawn hash on pawn or king move
 
@@ -170,7 +178,8 @@ void POS::DoNull(UNDO *u) {
 
     u->mEpSqUd    = mEpSq;
     u->mHashKeyUd = mHashKey;
-    mRepList[mHead++] = mHashKey;
+    mRepList[mHead] = mHashKey;
+    mHead = (mHead + 1) & 255;
     mRevMoves++;
     if (mEpSq != NO_SQ) {
         mHashKey ^= msZobEp[File(mEpSq)];

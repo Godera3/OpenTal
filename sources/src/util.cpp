@@ -67,15 +67,14 @@ bool InputAvailable() {
 #endif
 }
 
-int GetMS() {
+int64_t GetMS() {
 
 #if defined(_WIN32) || defined(_WIN64)
-    return GetTickCount();
+    return GetTickCount64();
 #else
-    struct timeval tv;
-
-    gettimeofday(&tv, NULL);
-    return tv.tv_sec * 1000 + tv.tv_usec / 1000;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 #endif
 }
 
@@ -148,6 +147,19 @@ void MoveToStr(int move, char *move_str) {
 }
 
 int POS::StrToMove(char *move_str) const {
+    // Validate move string length and format
+    if (!move_str || move_str[0] == '\0' || move_str[1] == '\0' ||
+        move_str[2] == '\0' || move_str[3] == '\0') {
+        return 0; // Invalid move string
+    }
+
+    // Validate file/rank characters
+    if (move_str[0] < 'a' || move_str[0] > 'h' ||
+        move_str[1] < '1' || move_str[1] > '8' ||
+        move_str[2] < 'a' || move_str[2] > 'h' ||
+        move_str[3] < '1' || move_str[3] > '8') {
+        return 0; // Invalid square
+    }
 
     int from = Sq(move_str[0] - 'a', move_str[1] - '1');
     int to   = Sq(move_str[2] - 'a', move_str[3] - '1');
@@ -162,28 +174,19 @@ int POS::StrToMove(char *move_str) const {
             type = EP_CAP;
         else if (Abs(to - from) == 16)
             type = EP_SET;
-        else if (move_str[4] != '\0')
-
+        else if (move_str[4] != '\0') {
             // record promotion piece
-
             switch (move_str[4]) {
-                case 'n':
-                    type = N_PROM;
-                    break;
-                case 'b':
-                    type = B_PROM;
-                    break;
-                case 'r':
-                    type = R_PROM;
-                    break;
-                case 'q':
-                    type = Q_PROM;
-                    break;
+                case 'n': type = N_PROM; break;
+                case 'b': type = B_PROM; break;
+                case 'r': type = R_PROM; break;
+                case 'q': type = Q_PROM; break;
+                default: return 0; // Invalid promotion piece
             }
+        }
     }
 
     // return move
-
     return (type << 12) | (to << 6) | from;
 }
 

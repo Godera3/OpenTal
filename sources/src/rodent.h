@@ -239,6 +239,11 @@ template<typename T> constexpr T Clip(const T& sc, const T& lim) { if (sc < -lim
     #define FirstOne(x)     bit_table[(((x) & (~(x) + 1)) * (U64)0x0218A392CD3D5DBF) >> 58] // first "1" in a bitboard
 #endif
 
+// Safe version: returns NO_SQ (64) if x == 0
+static inline int SafeFirstOne(U64 x) {
+    return x ? FirstOne(x) : NO_SQ;
+}
+
 constexpr U64 bbNotA = ~FILE_A_BB; // 0xfefefefefefefefe
 constexpr U64 bbNotH = ~FILE_H_BB; // 0x7f7f7f7f7f7f7f7f
 
@@ -381,6 +386,7 @@ class POS {
     void UndoMove(int move, UNDO *u);
 
     void SetPosition(const char *epd);
+    static bool ValidateFen(const char *epd);
 
     bool IsDraw() const;
     bool KPKdraw(eColor sd) const;
@@ -574,6 +580,11 @@ class cParam {
     NOINLINE void DefaultWeights();
     NOINLINE void InitialPersonalityWeights();
     NOINLINE void InitTalStyle();
+    NOINLINE void SetStyle(const char *style);
+    NOINLINE void InitMorphyStyle();
+    NOINLINE void InitCapablancaStyle();
+    NOINLINE void InitFischerStyle();
+    NOINLINE void InitPetrosianStyle();
     NOINLINE void InitAsymmetric(POS *p);
     NOINLINE void PrintValues();
     void Recalculate();
@@ -795,10 +806,10 @@ class cEngine {
 
   public:
 
-    static int msMoveTime;
+    static int64_t msMoveTime;
     static int msMoveNodes;
     static int msSearchDepth;
-    static int msStartTime;
+    static int64_t msStartTime;
 
     static void InitSearch();
 
@@ -815,7 +826,9 @@ class cEngine {
     std::thread mWorker;
     void StartThinkThread(POS *p) {
         mDpCompleted = 0;
-        mWorker = std::thread([&] { Think(p); });
+        // capture p BY VALUE - capturing the pointer by reference would leave the
+        // worker thread reading a dangling stack slot after this frame returns
+        mWorker = std::thread([this, p] { Think(p); });
     }
 
     ~cEngine() { WaitThinkThread(); };  // should fix crash on windows on console closing
@@ -841,14 +854,14 @@ void PrintVersion();
 
 void DisplayCurrmove(int move, int tried);
 void ExtractMove(int *pv);
-int GetMS();
+int64_t GetMS();
 U64 GetNps(int elapsed);
 bool InputAvailable();
 char *MoveToStr(int move); // returns internal static string. not thread safe!!!
 void MoveToStr(int move, char *move_str);
 void ParseGo(POS *p, const char *ptr);
 void ParseSetoption(const char *);
-const char *ParseToken(const char *, char *);
+const char *ParseToken(const char *, char *, int);
 void PrintMove(int move);
 void PrintSingleOption(int ind);
 void PrintUciOptions();

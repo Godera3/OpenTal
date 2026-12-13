@@ -12,7 +12,8 @@
     useBook: true,
     talMode: true,
     talRandom: false,
-    ponder: true
+    ponder: true,
+    style: 'tal'
   };
 
   const MARKUP = `
@@ -93,6 +94,12 @@
         font: 600 11px/1.2 system-ui, sans-serif; color: rgba(243,239,230,0.9);
       }
       .toggle input { accent-color: #ffd166; margin: 0; }
+      .toggle.tal-only.hidden { display: none; }
+      .note {
+        font: 500 11px/1.4 system-ui, sans-serif; color: rgba(243,239,230,0.55);
+        margin: -4px 0 12px;
+      }
+      .note:empty { display: none; }
       .actions { display: flex; gap: 8px; align-items: center; }
       .ghost {
         border-radius: 10px; padding: 8px 10px; cursor: pointer;
@@ -151,9 +158,21 @@
 
         <div class="toggles">
           <label class="toggle"><input id="useBook" type="checkbox">Opening book</label>
-          <label class="toggle"><input id="talMode" type="checkbox">Tal mode</label>
-          <label class="toggle"><input id="talRandom" type="checkbox">Tal randomness</label>
+          <label class="toggle tal-only"><input id="talMode" type="checkbox">Tal mode</label>
+          <label class="toggle tal-only"><input id="talRandom" type="checkbox">Tal randomness</label>
           <label class="toggle"><input id="ponder" type="checkbox">Ponder</label>
+        </div>
+        <div class="note" id="styleNote"></div>
+
+        <div class="row">
+          <div class="row-head"><span class="label">Style</span></div>
+          <select id="style" style="width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,209,102,0.18); background: rgba(255,255,255,0.03); color: #ffd166; font: 600 12px/1 system-ui, sans-serif; cursor: pointer;">
+            <option value="tal">Mikhail Tal — Sacrificial attacks, wild complications</option>
+            <option value="morphy">Paul Morphy — Open games, rapid development, bishop sacrifices</option>
+            <option value="capablanca">José Raúl Capablanca — Endgame mastery, simple plans, prophylaxis</option>
+            <option value="fischer">Bobby Fischer — 1.e4 specialist, concrete calculation, fighting spirit</option>
+            <option value="petrosian">Tigran Petrosian — Prophylaxis, iron defense, positional restraint</option>
+          </select>
         </div>
 
         <div class="actions">
@@ -330,6 +349,31 @@
     if (node) node.textContent = text || '';
   }
 
+  // "Tal mode" and "Tal randomness" only make sense for the Tal personality.
+  // Tal randomness would make a positional style (Petrosian, Capablanca)
+  // play random moves, and Tal mode is always active in this edition, so
+  // showing them for another style is misleading. Hide them instead.
+  const STYLE_NOTES = {
+    tal: '',
+    morphy: 'Tal mode and Tal randomness are hidden - they only apply to the Tal personality.',
+    capablanca: 'Tal mode and Tal randomness are hidden - they only apply to the Tal personality.',
+    fischer: 'Tal mode and Tal randomness are hidden - they only apply to the Tal personality.',
+    petrosian: 'Tal mode and Tal randomness are hidden - they only apply to the Tal personality.'
+  };
+
+  function applyStyleVisibility() {
+    const isTal = settings.style === 'tal';
+    ['talMode', 'talRandom'].forEach((id) => {
+      const label = id === 'talMode' ? 'talMode' : 'talRandom';
+      const input = $(id);
+      const box = input && input.closest ? input.closest('.toggle') : null;
+      if (box) box.classList.toggle('hidden', !isTal);
+      if (input) input.disabled = !isTal;
+    });
+    const note = $('styleNote');
+    if (note) note.textContent = STYLE_NOTES[settings.style] || '';
+  }
+
   function syncForm() {
     const isDepth = settings.searchMode === 'depth';
     $('movetime').value = settings.movetime;
@@ -341,6 +385,8 @@
     $('talMode').checked = !!settings.talMode;
     $('talRandom').checked = !!settings.talRandom;
     $('ponder').checked = !!settings.ponder;
+    $('style').value = settings.style;
+    applyStyleVisibility();
     $('movetimeVal').textContent = settings.movetime + ' ms';
     $('depthVal').textContent = String(settings.depth);
     $('hashVal').textContent = settings.hash + ' MB';
@@ -354,6 +400,7 @@
   }
 
   function readForm() {
+    const isTal = settings.style === 'tal';
     return {
       searchMode: settings.searchMode,
       movetime: Number($('movetime').value),
@@ -362,9 +409,11 @@
       threads: Number($('threads').value),
       multiPv: Number($('multiPv').value),
       useBook: $('useBook').checked,
-      talMode: $('talMode').checked,
-      talRandom: $('talRandom').checked,
-      ponder: $('ponder').checked
+      // Tal-only switches are forced off for the other personalities.
+      talMode: isTal ? $('talMode').checked : true,
+      talRandom: isTal ? $('talRandom').checked : false,
+      ponder: $('ponder').checked,
+      style: $('style').value
     };
   }
 
@@ -422,7 +471,7 @@
       $(id).addEventListener('change', () => queueAutoSave(null, 0));
     });
 
-    ['useBook', 'talMode', 'talRandom', 'ponder'].forEach((id) => {
+    ['useBook', 'talMode', 'talRandom', 'ponder', 'style'].forEach((id) => {
       $(id).addEventListener('change', () => queueAutoSave(null, 0));
     });
 
@@ -663,17 +712,30 @@
     }
   }
 
+  let inFlightFen = null;
   function requestAnalysis(state) {
     if (!state || !state.fen) return;
     ensureHost();
+    // A search for this exact position is already running - don't queue a
+    // duplicate. The native host aborts the previous search on every new
+    // request, so piling requests up made it restart forever and never
+    // produce a result.
+    if (inFlightFen === state.fen) return;
+    inFlightFen = state.fen;
     $('badge').textContent = 'TAL …';
     browser.runtime.sendMessage({
       type: 'analyse',
       fen: state.fen,
       moves: Array.isArray(state.moves) ? state.moves : [],
       revision: state.revision,
-      movetime: settings.movetime
+      movetime: settings.movetime,
+      searchMode: settings.searchMode,
+      depth: settings.depth,
+      style: settings.style
+    }).then(() => {
+      inFlightFen = null;
     }).catch((error) => {
+      inFlightFen = null;
       $('badge').textContent = 'TAL — bridge unavailable';
       console.log('[OpenTal] send failed', error);
     });
@@ -691,11 +753,14 @@
 
   browser.runtime.onMessage.addListener((msg) => {
     if (msg.type === 'analysis') {
-      if (msg.revision != null && msg.revision < revision) return;
+      // Only the result for the CURRENT position may be drawn. The native
+      // host can still deliver a result for the previous position after the
+      // opponent has moved; accepting it left the old arrow on the board.
+      if (msg.revision != null && msg.revision !== revision) return;
       console.log('[OpenTal] analysis', msg);
       draw(msg);
     } else if (msg.type === 'error') {
-      if (msg.revision != null && msg.revision < revision) return;
+      if (msg.revision != null && msg.revision !== revision) return;
       console.log('[OpenTal] error', msg);
       ensureHost();
       clear();
@@ -713,7 +778,6 @@
     lastFen = state.fen || null;
     lastMoves = Array.isArray(state.moves) ? state.moves.slice() : [];
     lastAnalysis = null;
-    clear();
     ensureHost();
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
     window.OpenTalDebug = window.OpenTalDebug || {};
@@ -723,6 +787,10 @@
     window.OpenTalDebug.lastState = state;
     console.log('[OpenTal] state', state.source, 'turn', lastTurn, 'player', lastPlayer, 'flipped', state.flipped, state.fen, 'moves', lastMoves.length);
     place();
+    // Drop the previous position's arrows immediately. Waiting for the new
+    // search to finish left the old line drawn over the new position, which
+    // read as "the engine is still showing the opponent's move".
+    clear();
     requestAnalysis(state);
   });
 

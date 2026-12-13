@@ -112,7 +112,7 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
         bb_possible &= Mask.outpost_map[sd];
         if (bb_possible) Add(e, sd, Par.values[N_REACH], 2);
 
-        bb_attack = BB.KnightAttacks(sd);
+        bb_attack = BB.KnightAttacks(sq);
         if (bb_attack & bb_zone) {                          // king attack
             e->wood[sd]++;
             e->att[sd] += Par.values[N_ATT1] * BB.PopCnt(bb_attack & (bb_zone & ~e->p_takes[op]));

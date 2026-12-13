@@ -195,11 +195,11 @@ int cEngine::ScaleKRPKR(POS *p, eColor sd, eColor op) {
        ) return 0; // dead draw
 
     U64 bb_span = BB.GetFrontSpan(p->Pawns(sd), sd);
-    int prom_sq = FirstOne(bb_rel_rank[sd][RANK_8] & bb_span);
+    int prom_sq = SafeFirstOne(bb_rel_rank[sd][RANK_8] & bb_span);
     int strong_king = p->mKingSq[sd];
     int weak_king = p->mKingSq[op];
-    int strong_pawn = FirstOne(p->Pawns(sd));
-    int weak_rook = FirstOne(p->Rooks(op));
+    int strong_pawn = SafeFirstOne(p->Pawns(sd));
+    int weak_rook = SafeFirstOne(p->Rooks(op));
     int tempo = (p->mSide == sd);
     U64 bb_safe_zone = Mask.home[sd] ^ bb_rel_rank[sd][RANK_5];
 
@@ -215,7 +215,7 @@ int cEngine::ScaleKRPKR(POS *p, eColor sd, eColor op) {
         // third rank defence
 
         if (Dist.metric[weak_king][prom_sq] <= 1
-        && strong_king <= H5
+        && REL_SQ(strong_king, sd) <= REL_SQ(H5, sd)
         && (p->Rooks(op) & bb_rel_rank[sd][RANK_6]))
             return 0;
 

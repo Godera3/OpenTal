@@ -15,7 +15,6 @@
   "permissions": [
     "nativeMessaging",
     "storage",
-    "tabs",
     "activeTab",
     "https://www.chess.com/*",
     "https://lichess.org/*"

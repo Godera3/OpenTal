@@ -173,7 +173,8 @@ void cEngine::Iterate(POS *p, int *pv) {
 
 		// Perform actual search
 
-		printf("info depth %d\n", mRootDepth);
+		if (mcThreadId == 0)
+			printf("info depth %d\n", mRootDepth);
 		cur_val = SearchRoot(p, 0, -INF, INF, mRootDepth, pv);
 		if (Glob.abort_search) break;
 
@@ -344,7 +345,9 @@ int cEngine::SearchRoot(POS *p, int ply, int alpha, int beta, int depth, int *pv
 
 		// 1. check extension
 
-		if (is_pv || depth < 12) { new_depth += p->InCheck(); flExtended = true; };
+		if (is_pv || depth < 12) {
+			if (p->InCheck()) { new_depth += 1; flExtended = true; }
+		}
 
 		// 2. pawn to 7th rank extension at the tips of pv-line
 
@@ -357,7 +360,7 @@ int cEngine::SearchRoot(POS *p, int ply, int alpha, int beta, int depth, int *pv
 
 		// 3. singular extension, Senpai-style
 
-		if (is_pv && depth > 5 && move == singMove && canSing && flExtended == false) {
+		if (is_pv && depth > 5 && move == singMove && canSing && !flExtended) {
 			int new_alpha = -singScore - 50;
 			int mockPv;
 			int sc = Search(p, ply, new_alpha, new_alpha - 1, depth - 4, false, -1, -1, &mockPv);
@@ -449,6 +452,10 @@ int cEngine::SearchRoot(POS *p, int ply, int alpha, int beta, int depth, int *pv
 			if (Glob.multiPv == 1) DisplayPv(0, score, pv);
 		}
 
+		// TalRandom: if jitter picked a move that didn't actually raise alpha,
+		// don't let it corrupt the TT with a fake EXACT score.
+		// The EXACT flag should only be set when the stored move's raw score >= alpha.
+
 	} // end of main loop
 
 	  // RETURN CORRECT CHECKMATE/STALEMATE SCORE
@@ -465,7 +472,10 @@ int cEngine::SearchRoot(POS *p, int ply, int alpha, int beta, int depth, int *pv
 				DecreaseHistory(p, mv_played[mv], depth);
 			}
 		}
-		Trans.Store(p->mHashKey, *pv, best, EXACT, depth, ply);
+		// Only store EXACT if the chosen move's raw score actually >= alpha.
+		// TalRandom jitter can pick a lower-scoring move; don't corrupt TT with fake EXACT.
+		int tt_flag = (best >= alpha) ? EXACT : UPPER;
+		Trans.Store(p->mHashKey, *pv, best, tt_flag, depth, ply);
 	}
 	else
 		Trans.Store(p->mHashKey, 0, best, UPPER, depth, ply);
@@ -718,7 +728,10 @@ avoid_null:
 
 		// 1. check extension
 
-		if (is_pv || depth < 12) { new_depth += p->InCheck(); flExtended = true; };
+		if (is_pv || depth < 12) {
+			// only extend (and only flag an extension) when actually in check
+			if (p->InCheck()) { new_depth += 1; flExtended = true; }
+		};
 
 		// 2. recapture extension - Tal recaptures to maintain initiative
 
@@ -914,16 +927,21 @@ void cEngine::DisplayPv(int multipv, int score, int *pv) {
 	if (mRootDepth < Glob.depth_reached) return;
 
 	const char *type; char pv_str[512];
-	int elapsed = GetMS() - msStartTime;
+	int64_t elapsed64 = GetMS() - msStartTime;
+	int elapsed = (int)elapsed64;
 	U64 nps = GetNps(elapsed);
 
-	type = "mate";
-	if (score < -MAX_EVAL)
-		score = (-MATE - score) / 2;
-	else if (score > MAX_EVAL)
-		score = (MATE - score + 1) / 2;
-	else
+	if (score > MAX_EVAL) {
+		type = "mate";
+		score = (MATE - score + 1) / 2;  // mate in N moves
+		if (score <= 0) score = 1;       // guard against mate 0
+	} else if (score < -MAX_EVAL) {
+		type = "mate";
+		score = (-MATE - score) / 2;     // mated in N moves (negative)
+		if (score >= 0) score = -1;      // guard against mate 0
+	} else {
 		type = "cp";
+	}
 
 	PvToStr(pv, pv_str);
 
@@ -971,12 +989,12 @@ void cEngine::Slowdown() {
 	// Handling slowdown for weak levels
 
 	if (Par.nps_limit && mRootDepth > 1) {
-		int time = GetMS() - msStartTime + 1;
-		int nps = (int)GetNps(time);
+		int64_t time = GetMS() - msStartTime + 1;
+		int nps = (int)GetNps((int)time);
 		while (nps > Par.nps_limit) {
 			WasteTime(10);
 			time = GetMS() - msStartTime + 1;
-			nps = (int)GetNps(time);
+			nps = (int)GetNps((int)time);
 			if ((!Glob.pondering && msMoveTime >= 0 && GetMS() - msStartTime >= msMoveTime)) {
 				Glob.abort_search = true;
 				return;

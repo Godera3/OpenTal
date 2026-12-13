@@ -42,12 +42,15 @@ void ReadLine(char *str, int n) {
         *ptr = '\0';
 }
 
-const char *ParseToken(const char *string, char *token) {
+const char *ParseToken(const char *string, char *token, int max_len) {
 
     while (*string == ' ')
         string++;
-    while (*string != ' ' && *string != '\0')
+    int len = 0;
+    while (*string != ' ' && *string != '\0' && len < max_len - 1) {
         *token++ = *string++;
+        len++;
+    }
     *token = '\0';
     return string;
 }
@@ -63,7 +66,7 @@ void UciLoop() {
     Trans.AllocTrans(128);
     for (;;) {
         ReadLine(command, sizeof(command));
-        ptr = ParseToken(command, token);
+        ptr = ParseToken(command, token, 80);
 
         if (strcmp(token, "uci") == 0)               {
 
@@ -78,7 +81,7 @@ void UciLoop() {
             Trans.Clear();
             Glob.ClearData();
             p->SetPosition(START_POS);
-            srand(GetMS());
+            srand((unsigned int)GetMS());
             Glob.game_key = p->Random64() ^ (U64) GetMS(); // so that the weakest personalities do not repeat the same game
         } else if (strcmp(token, "isready") == 0)    {
             printf("readyok\n");
@@ -98,7 +101,7 @@ void UciLoop() {
             p->ParseMoves(ptr);
             p->PrintBoard();
         } else if (strcmp(token, "bench") == 0)      {
-            ptr = ParseToken(ptr, token);
+            ptr = ParseToken(ptr, token, 80);
 #ifndef USE_THREADS
             EngineSingle.Bench(atoi(token));
 #else
@@ -118,7 +121,7 @@ void POS::ParseMoves(const char *ptr) {
 
         // Get next move to parse
 
-        ptr = ParseToken(ptr, token);
+        ptr = ParseToken(ptr, token, 180);
 
         // No more moves!
 
@@ -139,21 +142,23 @@ void POS::ParseMoves(const char *ptr) {
 
 void POS::ParsePosition(const char *ptr) {
 
-    char token[80], fen[80];
+    char token[80], fen[256];
 
-    ptr = ParseToken(ptr, token);
+    ptr = ParseToken(ptr, token, 80);
     if (strcmp(token, "fen") == 0) {
         fen[0] = '\0';
         for (;;) {
-            ptr = ParseToken(ptr, token);
+            ptr = ParseToken(ptr, token, 80);
             if (*token == '\0' || strcmp(token, "moves") == 0)
                 break;
-            strcat(fen, token);
-            strcat(fen, " ");
+            if (strlen(fen) + strlen(token) + 1 < sizeof(fen)) {
+                strcat(fen, token);
+                strcat(fen, " ");
+            }
         }
         SetPosition(fen);
     } else {
-        ptr = ParseToken(ptr, token);
+        ptr = ParseToken(ptr, token, 80);
         SetPosition(START_POS);
     }
     if (strcmp(token, "moves") == 0)
@@ -184,6 +189,7 @@ void cEngine::SetMoveTime(int base, int inc, int movestogo) {
 
     if (base >= 0) {
 
+        if (movestogo <= 0) movestogo = 1;
         if (movestogo == 1) base -= Min(1000, base / 10);
         msMoveTime = (base + inc * (movestogo - 1)) / movestogo;
 
@@ -235,38 +241,40 @@ void ParseGo(POS *p, const char *ptr) {
     Par.shut_up = false;
 
     for (;;) {
-        ptr = ParseToken(ptr, token);
+        ptr = ParseToken(ptr, token, 80);
         if (*token == '\0')
             break;
         if (strcmp(token, "ponder") == 0)           {
             Glob.pondering = true;
         } else if (strcmp(token, "depth") == 0)     {
-            ptr = ParseToken(ptr, token);
+            ptr = ParseToken(ptr, token, 80);
             cEngine::msSearchDepth = atoi(token);
+            if (cEngine::msSearchDepth > 63) cEngine::msSearchDepth = 63;
+            if (cEngine::msSearchDepth < 1) cEngine::msSearchDepth = 1;
             strict_time = true;
         } else if (strcmp(token, "movetime") == 0)  {
-            ptr = ParseToken(ptr, token);
+            ptr = ParseToken(ptr, token, 80);
             cEngine::msMoveTime = atoi(token);
             strict_time = true;
         } else if (strcmp(token, "nodes") == 0)     {
-            ptr = ParseToken(ptr, token);
+            ptr = ParseToken(ptr, token, 80);
             cEngine::msMoveNodes = atoi(token);
             cEngine::msMoveTime = 99999999;
             strict_time = true;
         } else if (strcmp(token, "wtime") == 0)     {
-            ptr = ParseToken(ptr, token);
+            ptr = ParseToken(ptr, token, 80);
             wtime = atoi(token);
         } else if (strcmp(token, "btime") == 0)     {
-            ptr = ParseToken(ptr, token);
+            ptr = ParseToken(ptr, token, 80);
             btime = atoi(token);
         } else if (strcmp(token, "winc") == 0)      {
-            ptr = ParseToken(ptr, token);
+            ptr = ParseToken(ptr, token, 80);
             winc = atoi(token);
         } else if (strcmp(token, "binc") == 0)      {
-            ptr = ParseToken(ptr, token);
+            ptr = ParseToken(ptr, token, 80);
             binc = atoi(token);
         } else if (strcmp(token, "movestogo") == 0) {
-            ptr = ParseToken(ptr, token);
+            ptr = ParseToken(ptr, token, 80);
             movestogo = atoi(token);
         }
     }
@@ -293,7 +301,7 @@ void ParseGo(POS *p, const char *ptr) {
         if (our_att > 40) {
             float multiplier = 1.0f + (our_att - 40) / 80.0f;
             if (multiplier > 2.5f) multiplier = 2.5f;
-            cEngine::msMoveTime = (int)(cEngine::msMoveTime * multiplier);
+            cEngine::msMoveTime = (int64_t)(cEngine::msMoveTime * multiplier);
             int total_time = p->mSide == WC ? wtime : btime;
             if (cEngine::msMoveTime > total_time)
                 cEngine::msMoveTime = total_time;
@@ -438,7 +446,7 @@ void cEngine::Bench(int depth) {
 
     // calculate and print statistics
 
-    int end_time = GetMS() - msStartTime;
+    int64_t end_time = GetMS() - msStartTime;
     unsigned int nps = (unsigned int)((Glob.nodes * 1000) / (end_time + 1));
 
     printf("%" PRIu64 " nodes searched in %d, speed %u nps (Score: %.3f)\n", (U64)Glob.nodes, end_time, nps, (float)nps / 430914.0);

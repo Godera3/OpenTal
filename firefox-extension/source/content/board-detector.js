@@ -21,6 +21,7 @@
   let revision = 0;
   let dragging = false;
   let domObserver = null;
+  let shadowObserver = null;
   let observedRoot = null;
   let moveHistory = [];
   const listeners = [];
@@ -28,12 +29,17 @@
   window.addEventListener('message', (event) => {
     if (event.source !== window || !event.data || event.data.source !== 'opental-bridge') return;
     if (typeof event.data.fen === 'string') {
+      const previous = bridgeState ? bridgeState.fen : null;
       bridgeState = {
         fen: event.data.fen,
         flipped: typeof event.data.flipped === 'boolean' ? event.data.flipped : null,
         turn: typeof event.data.turn === 'string' ? event.data.turn : null,
         player: typeof event.data.player === 'string' ? event.data.player : null
       };
+      // The bridge watches the site's own game object and posts a new FEN the
+      // moment the position changes. Act on it straight away - otherwise the
+      // new position is only noticed on the next poll or mouse click.
+      if (bridgeState.fen !== previous) scheduleTick();
     }
   });
 
@@ -143,7 +149,11 @@
       if (at(7, 7) === 'r') castling += 'k';
       if (at(0, 7) === 'r') castling += 'q';
     }
-    return placement + ' ' + turn + ' ' + (castling || '-') + ' - 0 1';
+    // Compute proper halfmove/fullmove from move history length
+    const halfmove = moveHistory.length * 2 + (turn === 'w' ? 0 : 1);
+    const fullmove = Math.floor(halfmove / 2) + 1;
+    // En-passant is not reliably reconstructable from DOM; leave as '-'
+    return placement + ' ' + turn + ' ' + (castling || '-') + ' - ' + halfmove + ' ' + fullmove;
   }
 
   /* ---- Lichess (chessground) reading ----
@@ -253,7 +263,11 @@
     if (pieceCount === 0) return null;
 
     const turn = lichessTurn(placement);
-    return placement + ' ' + turn + ' ' + lichessCastling(squares) + ' - 0 1';
+    // Compute proper halfmove/fullmove from move history length
+    const halfmove = moveHistory.length * 2 + (turn === 'w' ? 0 : 1);
+    const fullmove = Math.floor(halfmove / 2) + 1;
+    // En-passant is not reliably reconstructable from DOM; leave as '-'
+    return placement + ' ' + turn + ' ' + lichessCastling(squares) + ' - ' + halfmove + ' ' + fullmove;
   }
 
   /* Returns { fen, source }. Order: site-native bridge, site API, Chess.com DOM,
@@ -367,6 +381,14 @@
       if (prev[from].toLowerCase() === 'p' && next[to].toLowerCase() !== 'p') {
         promo = next[to].toLowerCase();
       }
+      // Also check for promotion capture (3 diffs: from, to, captured)
+      if (diffs.length === 3) {
+        const from = diffs.find((i) => mine(prev[i]) && !next[i]);
+        const to = diffs.find((i) => !prev[i] && mine(next[i]));
+        if (from != null && to != null && prev[from].toLowerCase() === 'p' && next[to].toLowerCase() !== 'p') {
+          promo = next[to].toLowerCase();
+        }
+      }
       return squareName(from) + squareName(to) + promo;
     }
 
@@ -402,30 +424,23 @@
       ? bridgeState.flipped
       : domFlipped();
     const turn = bridgeState && bridgeState.turn ? bridgeState.turn : (fen.split(' ')[1] || null);
+    // Do NOT fall back to 'w' - if turn is unknown, return null so caller knows
     const player = bridgeState && bridgeState.player ? bridgeState.player : null;
     return { fen, flipped, board, revision, turn, player, moves: moveHistory.slice(), source: read.source };
   }
 
   function tick(force) {
     if (dragging && !force) return;
-    const stateWithoutMoves = (() => {
-      if (!board || !board.isConnected) findBoard();
-      const read = readFen();
-      if (!read.fen) return null;
-      const fen = read.fen;
-      const flipped = bridgeState && typeof bridgeState.flipped === 'boolean'
-        ? bridgeState.flipped
-        : domFlipped();
-      const turn = bridgeState && bridgeState.turn ? bridgeState.turn : (fen.split(' ')[1] || null);
-      const player = bridgeState && bridgeState.player ? bridgeState.player : null;
-      return { fen, flipped, board, revision, turn, player, source: read.source };
-    })();
+    const stateWithoutMoves = current();
     if (!stateWithoutMoves || stateWithoutMoves.fen === lastFen) return;
     updateMoveHistory(lastFen, stateWithoutMoves.fen);
     lastFen = stateWithoutMoves.fen;
     revision++;
     const state = Object.assign({}, stateWithoutMoves, { revision, moves: moveHistory.slice() });
-    window.OpenTalDebug.lastState = state;
+    // OpenTalDebug only exists when the debug flag is on - writing to it
+    // unconditionally threw a TypeError and aborted the tick, so the overlay
+    // never learned about the new position.
+    if (window.OpenTalDebug) window.OpenTalDebug.lastState = state;
     listeners.forEach((listener) => listener(state));
   }
 
@@ -436,28 +451,74 @@
     setTimeout(() => { scheduled = false; tick(); }, 100);
   }
 
+  // Detect a position change without needing any user interaction.
+  //
+  // The MutationObserver alone is not enough: Chess.com renders the board
+  // inside a shadow root, and a MutationObserver never sees mutations that
+  // happen inside a shadow tree it was not attached to. The observer therefore
+  // stays silent when the opponent moves, and the old arrows keep pointing at
+  // the previous position until the user happens to click the page.
+  //
+  // The poll below is cheap (it only reads the FEN) and guarantees that a new
+  // position is picked up within POLL_MS, no matter how the site renders it.
+  const POLL_MS = 250;
+  let pollTimer = null;
+  function startPolling() {
+    if (pollTimer) return;
+    pollTimer = setInterval(() => tick(), POLL_MS);
+  }
+
   function syncObserver() {
     const root = board || document.documentElement;
     if (!root || root === observedRoot) return;
     try {
       if (domObserver) domObserver.disconnect();
+      if (shadowObserver) shadowObserver.disconnect();
       domObserver = new MutationObserver(scheduleTick);
-      domObserver.observe(root, { childList: true, subtree: true });
+      // Only observe the board element and its children, not the entire document
+      domObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'flipped', 'data-flipped'] });
       observedRoot = root;
+
+      // Chess.com renders the pieces inside the board's shadow root. A
+      // MutationObserver does not cross the shadow boundary, so observe the
+      // shadow root separately - otherwise the observer never fires when the
+      // opponent moves.
+      const shadow = root.shadowRoot;
+      if (shadow) {
+        shadowObserver = new MutationObserver(scheduleTick);
+        shadowObserver.observe(shadow, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+      }
     } catch (error) { /* ignore */ }
   }
 
-  window.addEventListener('pointerdown', () => { dragging = true; }, true);
+  // A pointerdown that is never followed by a matching pointerup (pointer
+  // released outside the window, the page swallowing the event, a drag that
+  // started on an iframe) used to leave `dragging` stuck at true, which
+  // permanently blocked every tick and froze the overlay. The flag is now
+  // cleared by a timer as well as by the pointer events.
+  let dragTimer = null;
+  const beginDrag = () => {
+    dragging = true;
+    if (dragTimer) clearTimeout(dragTimer);
+    dragTimer = setTimeout(() => { dragTimer = null; dragging = false; tick(true); }, 1200);
+  };
   const endDrag = () => {
+    if (dragTimer) { clearTimeout(dragTimer); dragTimer = null; }
     if (!dragging) return;
     dragging = false;
     setTimeout(() => tick(true), 40);
     setTimeout(() => tick(true), 220);
   };
+  window.addEventListener('pointerdown', beginDrag, true);
   window.addEventListener('pointerup', endDrag, true);
   window.addEventListener('pointercancel', endDrag, true);
+  window.addEventListener('blur', endDrag, true);
+  document.addEventListener('visibilitychange', endDrag, true);
 
-  window.OpenTalDebug = window.OpenTalDebug || { lastState: null };
+  // Debug access via localStorage flag to avoid global exposure
+  if (localStorage.getItem('opental_debug') === '1') {
+    window.OpenTalDebug = { lastState: null };
+  }
 
   window.OpenTalBoard = {
     start(listener) {
@@ -465,16 +526,10 @@
       findBoard();
       syncObserver();
       tick(true);
-      setInterval(() => {
-        if (!board || !board.isConnected) {
-          const prev = observedRoot;
-          findBoard();
-          if (observedRoot !== (board || document.documentElement)) syncObserver();
-          if (prev && !board) syncObserver();
-        }
-        syncObserver();
-        tick();
-      }, 400);
+      // Keep polling so a new position is always noticed, even when the
+      // observer cannot see the change (shadow DOM) or the page was never
+      // interacted with.
+      startPolling();
       window.addEventListener('resize', () => { placeOrTick(); });
       function placeOrTick() { scheduleTick(); }
     },
