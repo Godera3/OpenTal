@@ -264,7 +264,7 @@ class cBitBoard {
     U64 n_attacks[64];
     U64 k_attacks[64];
 
-#ifndef USE_MAGIC
+#if !defined(USE_MAGIC) || defined(__BMI2__)
     U64 FillOcclSouth(U64 bb_start, U64 bb_block);
     U64 FillOcclNorth(U64 bb_start, U64 bb_block);
     U64 FillOcclEast(U64 bb_start, U64 bb_block);
@@ -273,6 +273,17 @@ class cBitBoard {
     U64 FillOcclNW(U64 bb_start, U64 bb_block);
     U64 FillOcclSE(U64 bb_start, U64 bb_block);
     U64 FillOcclSW(U64 bb_start, U64 bb_block);
+#endif
+
+#if defined(__BMI2__)
+    // PEXT-indexed slider attack tables (2 MB rook + 256 KB bishop)
+    U64 mPextRMask[64];
+    U64 mPextBMask[64];
+    U64 mPextRAtt[64][4096];
+    U64 mPextBAtt[64][512];
+    void InitPext();
+    U64 ClassicalRookAttacks(U64 occ, int sq);
+    U64 ClassicalBishAttacks(U64 occ, int sq);
 #endif
 
     U64 GetBetween(int sq1, int sq2);
@@ -738,7 +749,7 @@ class cEngine {
     static int NextCapture(MOVES *m);
     static void ScoreCaptures(MOVES *m);
     void ScoreQuiet(MOVES *m);
-    static int SelectBest(MOVES *m);
+    static void SortMoves(MOVES *m);
     static int BadCapture(POS *p, int move);
     static int MvvLva(POS *p, int move);
     void ClearHist();
@@ -860,6 +871,7 @@ bool InputAvailable();
 char *MoveToStr(int move); // returns internal static string. not thread safe!!!
 void MoveToStr(int move, char *move_str);
 void ParseGo(POS *p, const char *ptr);
+U64 Perft(POS *p, int depth);
 void ParseSetoption(const char *);
 const char *ParseToken(const char *, char *, int);
 void PrintMove(int move);

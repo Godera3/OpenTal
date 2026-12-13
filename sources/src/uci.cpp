@@ -95,6 +95,9 @@ void UciLoop() {
             ParseGo(p, ptr);
         } else if (strcmp(token, "print") == 0)      {
             p->PrintBoard();
+        } else if (strcmp(token, "perft") == 0)      {
+            ptr = ParseToken(ptr, token, 80);
+            Perft(p, atoi(token));
         } else if (strcmp(token, "step") == 0)       {
             p->ParseMoves(ptr);
         } else if (strcmp(token, "stepp") == 0)      {
