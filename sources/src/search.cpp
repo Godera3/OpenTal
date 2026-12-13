@@ -171,11 +171,16 @@ void cEngine::Iterate(POS *p, int *pv) {
 			continue;
 		}
 
-		// Perform actual search
+		// Perform actual search. Above depth 4 use an aspiration window
+		// around the previous score (Widen falls back to a full window
+		// on fail-high/fail-low and for shallow iterations).
 
 		if (mcThreadId == 0)
 			printf("info depth %d\n", mRootDepth);
-		cur_val = SearchRoot(p, 0, -INF, INF, mRootDepth, pv);
+		if (mRootDepth > 4)
+			cur_val = Widen(p, mRootDepth, pv, cur_val);
+		else
+			cur_val = SearchRoot(p, 0, -INF, INF, mRootDepth, pv);
 		if (Glob.abort_search) break;
 
 		// Shorten search if there is only one root move available
@@ -207,18 +212,21 @@ void cEngine::Iterate(POS *p, int *pv) {
 // Aspiration search, progressively widening the window (based on Senpai 1.0)
 
 int cEngine::Widen(POS *p, int depth, int *pv, int lastScore) {
-
 	int cur_val = lastScore, alpha, beta;
 
-	if (depth > 6 && lastScore < MAX_EVAL) {
-		for (int margin = 8; margin < 500; margin *= 2) {
-			alpha = lastScore - margin;
-			beta = lastScore + margin;
+	// Aspiration window around the previous score: try a moderate delta,
+	// then a wider one, then fall back to a full window. Repeated geometric
+	// re-searches cost more root re-searches than they save when the score
+	// moves between iterations.
+	if (depth > 4 && Abs(lastScore) < MAX_EVAL) {
+		for (int delta = 32; delta <= 128; delta *= 4) {
+			alpha = lastScore - delta;
+			beta = lastScore + delta;
 			cur_val = SearchRoot(p, 0, alpha, beta, depth, pv);
 			if (Glob.abort_search) break;
 			if (cur_val > alpha && cur_val < beta)
-				return cur_val;              // we have finished within the window
-			if (cur_val > MAX_EVAL) break;   // verify mate searching with infinite bounds
+				return cur_val;              // finished within the window
+			if (Abs(cur_val) >= MAX_EVAL) break; // verify mate scores with infinite bounds
 		}
 	}
 
@@ -656,16 +664,14 @@ avoid_null:
 	} // end of razoring code
 
 	  // INTERNAL ITERATIVE DEEPENING
-
-	if (is_pv
-		&& !fl_check
+	// PV nodes get a shallow reduction, cut (null-window) nodes a deeper
+	// one: there a TT move mainly serves ordering, so it can be cheaper.
+	if (!fl_check
 		&& !move
 		&& depth > 6) {
-		Search(p, ply, alpha, beta, depth - 2, false, -1, last_capt_sq, pv);
+		Search(p, ply, alpha, beta, is_pv ? depth - 2 : depth - 4, false, -1, last_capt_sq, pv);
 		Trans.RetrieveMove(p->mHashKey, &move);
 	}
-
-	// TODO: internal iterative deepening in cut nodes
 
 	// PREPARE FOR MAIN SEARCH
 
