@@ -21,12 +21,12 @@ bool POS::IsDraw() const {
 
     // Draw by 50 move rule
 
-    if (mRevMoves > 100) return true;
+    if (mRevMoves >= 100) return true;
 
     // Draw by repetition
 
     for (int i = 4; i <= mRevMoves; i += 2)
-        if (mHashKey == mRepList[mHead - i]) return true;
+        if (mHashKey == mRepList[(mHead - i) & 255]) return true; // mask: mHead-i can go negative, reading before the array
 
     // With no major pieces on the board, we have some heuristic draws to consider
 

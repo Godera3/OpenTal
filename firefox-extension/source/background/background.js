@@ -11,7 +11,8 @@ const DEFAULT_SETTINGS = {
   useBook: true,
   talMode: true,
   talRandom: false,
-  ponder: true
+  ponder: true,
+  style: 'tal'
 };
 
 const pending = new Map();
@@ -35,6 +36,7 @@ function sanitizeSettings(input) {
   };
   const bool = (value, fallback) => typeof value === 'boolean' ? value : fallback;
   const mode = source.searchMode === 'depth' ? 'depth' : 'time';
+  const validStyles = ['tal', 'morphy', 'capablanca', 'fischer', 'petrosian'];
   return {
     searchMode: mode,
     movetime: clamp(source.movetime, 50, 10000, DEFAULT_SETTINGS.movetime),
@@ -45,19 +47,24 @@ function sanitizeSettings(input) {
     useBook: bool(source.useBook, DEFAULT_SETTINGS.useBook),
     talMode: bool(source.talMode, DEFAULT_SETTINGS.talMode),
     talRandom: bool(source.talRandom, DEFAULT_SETTINGS.talRandom),
-    ponder: bool(source.ponder, DEFAULT_SETTINGS.ponder)
+    ponder: bool(source.ponder, DEFAULT_SETTINGS.ponder),
+    style: validStyles.includes(source.style) ? source.style : DEFAULT_SETTINGS.style
   };
 }
 
 function toUciOptions(current) {
+  const isTal = current.style === 'tal';
   return {
     Hash: current.hash,
     Threads: current.threads,
     MultiPV: current.multiPv,
     UseBook: current.useBook,
-    TalMode: current.talMode,
-    TalRandom: current.talRandom,
-    Ponder: current.ponder
+    // Tal-only switches are meaningless for the other personalities, and
+    // Tal randomness would make a positional style play random moves.
+    TalMode: isTal ? current.talMode : true,
+    TalRandom: isTal ? current.talRandom : false,
+    Ponder: current.ponder,
+    Style: current.style
   };
 }
 
@@ -137,15 +144,30 @@ function connect() {
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === 'analyse') {
     const id = ++nextId;
-    pending.set(id, { tabId: sender.tab.id, revision: msg.revision });
+    const tabId = sender.tab.id;
+    pending.set(id, { tabId, revision: msg.revision });
+
+    // A new request supersedes the previous one for the same tab: the engine
+    // can only work on one position at a time, so anything still queued for
+    // this tab is now pointless. Drop it instead of letting the queue grow
+    // and starve the current search.
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i].type === 'analyse' && queue[i].tabId === tabId) {
+        pending.delete(queue[i].id);
+        queue.splice(i, 1);
+      }
+    }
+
     queue.push({
       type: 'analyse',
       id,
+      tabId,
       fen: msg.fen,
       moves: msg.moves || [],
-      searchMode: settings.searchMode,
-      movetime: settings.movetime,
-      depth: settings.depth
+      searchMode: msg.searchMode || settings.searchMode,
+      movetime: msg.movetime || settings.movetime,
+      depth: msg.depth || settings.depth,
+      style: msg.style || settings.style
     });
     flush();
     return Promise.resolve({ ok: true, id });

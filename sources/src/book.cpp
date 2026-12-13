@@ -383,11 +383,13 @@ int sBook::GetPolyglotMove(POS *p, bool print_output) {
 	if (!Success()) return 0;
 
 	int best_move = 0, max_weight = 0, weight_sum = 0, n_of_choices = 0;
-	int values[100], moves[100];
+	// Use larger arrays to handle positions with many book moves (Polyglot can have >100)
+	static int values[256];
+	static int moves[256];
 	polyglot_move entry[1];
 	U64 key = GetPolyglotKey(p);
 
-	if (bookFile != NULL) srand(GetMS());
+	if (bookFile != NULL) srand((unsigned int)GetMS());
 
 	if (Par.verbose_book) printf("info string probing '%s'...\n", bookName);
 
@@ -409,15 +411,30 @@ int sBook::GetPolyglotMove(POS *p, bool print_output) {
 		if (fsq == E8 && tsq == A8 && p->mKingSq[BC] == E8) tsq = C8;
 
 		// now we want to get a move with full data, not only from and to squares
-
+		// Polyglot format doesn't store promotion piece - reconstruct from position
 		int internal_move = (tsq << 6) | fsq;
+
+		// Check for promotion: pawn reaching last rank
+		if (p->TpOnSq(fsq) == P) {
+			if ((p->mSide == WC && Rank(tsq) == RANK_8) ||
+			    (p->mSide == BC && Rank(tsq) == RANK_1)) {
+				// Default to queen promotion (most common)
+				internal_move |= (Q_PROM << 12);
+			}
+		}
+
 		internal_move = p->StrToMove(MoveToStr(internal_move));
+
+		// Validate the move is legal before adding
+		if (!p->Legal(internal_move)) continue;
 
 		if (max_weight < score) max_weight = score;
 		weight_sum += score;
-		moves[n_of_choices] = internal_move;
-		values[n_of_choices] = score;
-		n_of_choices++;
+		if (n_of_choices < 256) {
+			moves[n_of_choices] = internal_move;
+			values[n_of_choices] = score;
+			n_of_choices++;
+		}
 	}
 
 	// pick a move, filtering out those with significantly lower weight
@@ -430,7 +447,8 @@ int sBook::GetPolyglotMove(POS *p, bool print_output) {
 				printf("info string ");
 				PrintMove(moves[i]);
 				if (IsInfrequent(values[i], max_weight)) printf("?!\n");
-				else                                     printf(" %d %%\n", (values[i] * 100) / weight_sum);
+				else if (weight_sum > 0) printf(" %d %%\n", (values[i] * 100) / weight_sum);
+				else printf(" 0 %%\n");
 			}
 		}
 

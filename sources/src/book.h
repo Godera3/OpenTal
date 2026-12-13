@@ -46,7 +46,9 @@ struct sBook {
     sBook(): bookFile(NULL), bookMemory(NULL) {}
     void SetBookName(const char *name) {
 
-        strcpy(bookName, name);
+        // name comes from a UCI "setoption" string and can be arbitrarily long
+        strncpy(bookName, name, sizeof(bookName) - 1);
+        bookName[sizeof(bookName) - 1] = '\0';
         OpenPolyglot();
         printf("info string reading book file '%s' (%s)\n", bookName,
                                         Success() ? (bookMemory ? "success/m" : "success/d") : "failure");

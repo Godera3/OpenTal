@@ -18,7 +18,7 @@ try:
     import chess
     import chess.pgn
 except ImportError:
-    sys.path.insert(0, os.environ.get("CHESSLIB", "/tmp/opencode/chesslib"))
+    sys.path.insert(0, os.environ.get("CHESSLIB", os.path.expanduser("~/.local/lib/chesslib")))
     import chess
     import chess.pgn
 
@@ -45,8 +45,8 @@ class UCI:
     def cmd_wait(self, prefix):
         while True:
             line = self.proc.stdout.readline()
-            if not line:
-                return False
+            if not line:  # EOF
+                raise RuntimeError("engine exited during handshake")
             if line.startswith(prefix):
                 return True
 
@@ -60,6 +60,8 @@ class UCI:
         score = pv = None
         while True:
             line = self.proc.stdout.readline()
+            if not line:  # EOF
+                raise RuntimeError("engine exited during search")
             if line.startswith("info") and "score cp" in line and " pv " in line:
                 try:
                     score = int(line.split("score cp ")[1].split()[0])
@@ -105,8 +107,8 @@ class Stockfish:
     def cmd_wait(self, prefix):
         while True:
             line = self.proc.stdout.readline()
-            if not line:
-                return False
+            if not line:  # EOF
+                raise RuntimeError("engine exited during search")
             if line.startswith(prefix):
                 return True
 
@@ -116,6 +118,8 @@ class Stockfish:
         best = score = None
         while True:
             line = self.proc.stdout.readline()
+            if not line:  # EOF
+                raise RuntimeError("engine exited during search")
             if line.startswith("info") and " pv " in line:
                 try:
                     if "score cp " in line:
@@ -180,7 +184,26 @@ def main():
         move = chess.Move.from_uci(uci)
         victim = b.piece_type_at(move.to_square)
         attacker = b.piece_type_at(move.from_square)
-        is_sac = victim is not None and VAL[attacker] > VAL[victim] + 100
+        # Use the settled-exchange logic from measure(): only count as SAC
+        # if material is still lost after up to 3 reply plies
+        is_sac = False
+        if victim is not None and VAL[attacker] > VAL[victim] + 100:
+            test_board = b.copy()
+            test_board.push(move)
+            pushed = 0
+            for j in range(i + 1, min(i + 4, len(played))):
+                try:
+                    test_board.push_uci(played[j][1])
+                    pushed += 1
+                except ValueError:
+                    break
+            net = sum(VAL[t] * (len(test_board.pieces(t, turn)) -
+                                len(test_board.pieces(t, not turn))) for t in VAL)
+            net_before = mat
+            if net - net_before <= -100:
+                is_sac = True
+            for _ in range(pushed):
+                test_board.pop()
         if is_sac:
             sacs.append((i + 1, b.san(move), fen, uci))
         note = "SAC" if is_sac else ""
@@ -193,7 +216,14 @@ def main():
 
     print("\nAgreement with Tal: %d/%d plies (%.0f%%)" %
           (agrees, len(moves), 100.0 * agrees / len(moves)))
-    print("Tal's sacrifices:", ", ".join("%d.%s" % (n, m) for n, m, _, _ in sacs))
+    # Print sacrifices with correct move numbers (include ... for Black)
+    sac_strs = []
+    for n, m, _, _ in sacs:
+        if n % 2 == 0:  # Black move
+            sac_strs.append("%d...%s" % (n // 2, m))
+        else:
+            sac_strs.append("%d.%s" % (n // 2 + 1, m))
+    print("Tal's sacrifices:", ", ".join(sac_strs))
 
     print("\nTal sacrifice          Stockfish verdict (score for the sac side)")
     sf = Stockfish()
@@ -205,8 +235,10 @@ def main():
         best_san = board.san(chess.Move.from_uci(best))
         fmt = lambda v: "?" if v is None else "%+d" % v
         verdict = "BEST" if best == uci else "prefers %s" % best_san
-        print("%3d.%-8s  %-14s pre %s / post %s" %
-              (n, san, verdict, fmt(score), fmt(tal_score)))
+        # Print with correct move number
+        move_num = "%d.%s" % (n // 2 + 1, san) if n % 2 else "%d...%s" % (n // 2, san)
+        print("%3s  %-14s pre %s / post %s" %
+              (move_num, verdict, fmt(score), fmt(tal_score)))
     sf.close()
     print("A lost sac is not a missed style move: those are deliberately not")
     print("reproduced. See VERSION_HISTORY.md for the soundness analysis.")

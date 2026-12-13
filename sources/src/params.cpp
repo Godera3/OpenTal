@@ -222,8 +222,8 @@ void cParam::DefaultWeights() {  // tuned automatically
 
 	static const bool tuneCandidates = true;
 
-	SetVal(CMG2, 2/3, 0, 300, tuneCandidates);
-	SetVal(CMG3, 2/3, 0, 300, tuneCandidates);
+	SetVal(CMG2, 1, 0, 300, tuneCandidates);      // was 2/3 = 0
+	SetVal(CMG3, 1, 0, 300, tuneCandidates);      // was 2/3 = 0
 	SetVal(CMG4, 11/3, 0, 300, tuneCandidates);
 	SetVal(CMG5, 33/3, 0, 300, tuneCandidates);
 	SetVal(CMG6, 71/3, 0, 300, tuneCandidates);
@@ -282,7 +282,7 @@ void cParam::DefaultWeights() {  // tuned automatically
     SetVal(B_REACH, 2, 0, 50, tuneBishop);     // bishop can reach an outpost square
     SetVal(B_TOUCH, 5, 0, 50, tuneBishop);     // two bishops on adjacent squares
     SetVal(B_OWN_P, -3, -50, 0, false);  // own pawn on the square of own bishop's color
-    SetVal(B_OPP_P, -1, -50, 0, false);  // enemy pawn on the square of own bishop's color
+    SetVal(B_OPP_P, -1, -50, 50, false);  // enemy pawn on the square of own bishop's color
     SetVal(B_RETURN, 7, 0, 50, tuneBishop);    // bishop returning to initial position after castling
 
     // Rook parameters
@@ -315,7 +315,7 @@ void cParam::DefaultWeights() {  // tuned automatically
 
     static const bool tuneKing = false;
 
-    SetVal(K_NO_LUFT, -11, -50, 0, tuneKing); // queen on the 7th rank
+    SetVal(K_NO_LUFT, -11, -50, 50, tuneKing); // queen on the 7th rank
     SetVal(K_CASTLE, 32, 0, 50, tuneKing);
 
     // Forwardness parameters
@@ -1029,7 +1029,7 @@ void cParam::InitTalStyle() {
     SetVal(B_REACH, 10, 0, 50, false);       // was 2
     SetVal(B_TOUCH, 15, 0, 50, false);       // was 5
     SetVal(B_OWN_P, -1, -50, 0, false);
-    SetVal(B_OPP_P, 0, -50, 0, false);
+    SetVal(B_OPP_P, 0, -50, 50, false);
     SetVal(B_RETURN, 15, 0, 50, false);      // was 7
 
     // Rook parameters - Active rooks (within max limits)
@@ -1053,7 +1053,7 @@ void cParam::InitTalStyle() {
     SetVal(QSR_EG, 30, 0, 50, false);       // was 2
 
     // King parameters - Castling optional, king safety ignored
-    SetVal(K_NO_LUFT, 0, -50, 0, false);    // was -11
+    SetVal(K_NO_LUFT, 0, -50, 50, false);    // was -11
     SetVal(K_CASTLE, 10, 0, 50, false);     // was 32
 
     // Forwardness parameters - Tal likes active pieces
@@ -1151,6 +1151,1227 @@ void cParam::InitTalStyle() {
     // History limit - Allow risky moves (lower = more risk)
     hist_perc = 300;      // was 175 - accept lower history scores
     hist_limit = 40000;   // was 24576 - allow more "bad" moves
+}
+
+void cParam::SetStyle(const char *style) {
+    if (!style) return;
+    if (strcmp(style, "tal") == 0) {
+        InitTalStyle();
+    } else if (strcmp(style, "morphy") == 0) {
+        InitMorphyStyle();
+    } else if (strcmp(style, "capablanca") == 0) {
+        InitCapablancaStyle();
+    } else if (strcmp(style, "fischer") == 0) {
+        InitFischerStyle();
+    } else if (strcmp(style, "petrosian") == 0) {
+        InitPetrosianStyle();
+    }
+}
+
+void cParam::InitMorphyStyle() {
+    // Start with DefaultWeights (2500-2800 ELO base)
+    DefaultWeights();
+
+    // Switch off weakening parameters
+    nps_limit = 0;
+    fl_weakening = false;
+    elo = 2800;
+    eval_blur = 0;
+
+    // Opening book - Morphy's games (open games, gambits)
+    book_depth = 256;
+    book_filter = 20;
+    tal_random = false;
+
+    // Timing
+    time_percentage = 100;
+
+    // Material adjustments - Knight pair more important, bishop pair less
+    SetVal(B_PAIR,  20, -100, 100, false);
+    SetVal(N_PAIR,  15, -50, 50, false);
+    SetVal(R_PAIR,  -5, -50, 50, false);
+    SetVal(ELEPH, 5, -50, 50, false);
+    SetVal(A_EXC, 20, -50, 50, false);
+    SetVal(A_MIN, 30, 0, 100, false);
+    SetVal(A_MAJ, 30, 0, 100, false);
+    SetVal(A_TWO, 20, 0, 100, false);
+    SetVal(A_ALL, 40, 0, 100, false);
+    SetVal(N_CL, 6, -50, 50, false);
+    SetVal(R_OP, 3, -50, 50, false);
+
+    // King attack values - high for Morphy's sacrificial style
+    values[N_ATT1] = 10;
+    values[N_ATT2] = 5;
+    values[B_ATT1] = 14;  // Bishops were Morphy's signature
+    values[B_ATT2] = 6;
+    values[R_ATT1] = 16;
+    values[R_ATT2] = 8;
+    values[Q_ATT1] = 28;
+    values[Q_ATT2] = 10;
+
+    // Check threats - Morphy loved forcing checks
+    values[N_CHK] = 5;
+    values[B_CHK] = 8;
+    values[R_CHK] = 12;
+    values[Q_CHK] = 14;
+
+    values[R_CONTACT] = 30;
+    values[Q_CONTACT] = 45;
+
+    // King tropism - moderately high
+    values[NTR_MG] = 5;
+    values[NTR_EG] = 4;
+    values[BTR_MG] = 6;  // Bishop tropism higher for Morphy
+    values[BTR_EG] = 4;
+    values[RTR_MG] = 3;
+    values[RTR_EG] = 2;
+    values[QTR_MG] = 5;
+    values[QTR_EG] = 7;
+
+    // Varia - Morphy style: open games, rapid development, sacrifices
+    SetVal(W_MATERIAL, 50,  0, 200, false);
+    SetVal(W_PST, 90, 0, 200, false);
+    pst_style = 0;
+    mob_style = 0;
+    draw_score = -15;  // Dislikes draws
+    shut_up = false;
+
+    // Attack and mobility - very aggressive
+    SetVal(W_OWN_ATT, 400, 0, 500, false);
+    SetVal(W_OPP_ATT, 80, 0, 500, false);
+    SetVal(W_OWN_MOB, 200, 0, 500, false);
+    SetVal(W_OPP_MOB, 90, 0, 500, false);
+
+    // Positional weights - Morphy preferences
+    SetVal(W_THREATS, 280, 0, 500, false);
+    SetVal(W_TROPISM, 150, -500, 500, false);
+    SetVal(W_PASSERS, 80, 0, 500, false);
+    SetVal(W_MASS, 70, 0, 500, false);
+    SetVal(W_CHAINS, 60, 0, 500, false);
+    SetVal(W_OUTPOSTS, 100, 0, 500, false);
+    SetVal(W_LINES, 160, 0, 500, false);  // Open lines crucial
+    SetVal(W_STRUCT, 50, 0, 500, false);
+    SetVal(W_SHIELD, 80, 0, 500, false);
+    SetVal(W_STORM, 300, 0, 500, false);  // King storms
+    SetVal(W_CENTER, 130, 0, 500, false);
+
+    // V2: Initiative and forest terms
+    SetVal(W_INITIATIVE, 350, 0, 500, false);
+    SetVal(W_FOREST, 180, 0, 500, false);
+    SetVal(W_HUNT, 120, 0, 500, false);
+
+    // Pawn structure - Morphy played open games, less chain obsession
+    values[DB_MID] = -8;
+    values[DB_END] = -16;
+    values[ISO_MG] = -6;
+    values[ISO_EG] = -12;
+    values[ISO_OF] = -6;
+    values[BK_MID] = -5;
+    values[BK_END] = -5;
+    values[BK_OPE] = -6;
+    values[P_BIND] = 6;
+    values[P_BADBIND] = 12;
+    values[P_ISL] = 4;
+    values[P_THR] = 10;
+
+    // Pawn chain values - open positions preferred
+    SetVal(P_BIGCHAIN, 8, 0, 50, false);
+    SetVal(P_SMALLCHAIN, 6, 0, 50, false);
+    SetVal(P_CS1, 35, 0, 50, false);
+    SetVal(P_CS2, 30, 0, 50, false);
+    SetVal(P_CSFAIL, 12, 0, 50, false);
+
+    // Passed pawn bonuses
+    SetVal(PMG2,   1, 0, 300, false);
+    SetVal(PMG3,   1, 0, 300, false);
+    SetVal(PMG4,   5, 0, 300, false);
+    SetVal(PMG5,  15, 0, 300, false);
+    SetVal(PMG6,  30, 0, 300, false);
+    SetVal(PMG7,  60, 0, 300, false);
+
+    SetVal(PEG2,   5, 0, 300, false);
+    SetVal(PEG3,  10, 0, 300, false);
+    SetVal(PEG4,  20, 0, 300, false);
+    SetVal(PEG5,  40, 0, 300, false);
+    SetVal(PEG6,  70, 0, 300, false);
+    SetVal(PEG7, 120, 0, 300, false);
+
+    // Candidate passer
+    SetVal(CMG2, 1, 0, 300, false);
+    SetVal(CMG3, 1, 0, 300, false);
+    SetVal(CMG4, 3, 0, 300, false);
+    SetVal(CMG5, 10, 0, 300, false);
+    SetVal(CMG6, 20, 0, 300, false);
+    SetVal(CMG7, 40, 0, 300, false);
+
+    SetVal(CEG2, 5, 0, 300, false);
+    SetVal(CEG3, 8, 0, 300, false);
+    SetVal(CEG4, 15, 0, 300, false);
+    SetVal(CEG5, 30, 0, 300, false);
+    SetVal(CEG6, 50, 0, 300, false);
+    SetVal(CEG7, 100, 0, 300, false);
+
+    // King's pawn shield - Morphy often delayed castling
+    SetVal(P_SH_NONE, 5, -50, 50, false);
+    SetVal(P_SH_2,   15, -50, 50, false);
+    SetVal(P_SH_3,    8, -50, 50, false);
+    SetVal(P_SH_4,    0, -50, 50, false);
+    SetVal(P_SH_5,    0, -50, 50, false);
+    SetVal(P_SH_6,    0, -50, 50, false);
+    SetVal(P_SH_7,    0, -50, 50, false);
+
+    // Pawn storm - HIGH
+    SetVal(P_ST_OPEN, -25, -50, 50, false);
+    SetVal(P_ST_3, -45, -50, 50, false);
+    SetVal(P_ST_4, -45, -50, 50, false);
+    SetVal(P_ST_5, -15, -50, 50, false);
+
+    // Knight parameters - Forward knights
+    SetVal(N_TRAP, -70, -300, 0, false);
+    SetVal(N_BLOCK, -3, -50, 0, false);
+    SetVal(N_OWH, 0, -50, 0, false);
+    SetVal(N_REACH, 18, 0, 50, false);
+    SetVal(BN_SHIELD,  12,  0, 50, false);
+
+    // Bishop parameters - Aggressive bishops (Morphy's signature)
+    SetVal(B_FIANCH, 20, 0, 50, false);
+    SetVal(B_KING, 35, 0, 50, false);
+    SetVal(B_BADF, -8, -50, 0, false);
+    SetVal(B_TRAP_A2, -50, -300, 0, false);
+    SetVal(B_TRAP_A3, -15, -300, 0, false);
+    SetVal(B_BLOCK, -10, -100, 0, false);
+    SetVal(B_BF_MG, -3, -50, 0, false);
+    SetVal(B_BF_EG, -8, -50, 0, false);
+    SetVal(B_WING, 12, 0, 50, false);
+    SetVal(B_OWH, 0, -50, 0, false);
+    SetVal(B_REACH, 12, 0, 50, false);
+    SetVal(B_TOUCH, 12, 0, 50, false);
+    SetVal(B_OWN_P, -1, -50, 0, false);
+    SetVal(B_OPP_P, 0, -50, 50, false);
+    SetVal(B_RETURN, 12, 0, 50, false);
+
+    // Rook parameters - Active rooks
+    SetVal(RSR_MG, 45, 0, 50, false);
+    SetVal(RSR_EG, 45, 0, 50, false);
+    SetVal(RS2_MG, 45, 0, 50, false);
+    SetVal(RS2_EG, 45, 0, 50, false);
+    SetVal(ROF_MG, 45, 0, 50, false);
+    SetVal(ROF_EG, 45, 0, 50, false);
+    SetVal(RGH_MG, 45, 0, 50, false);
+    SetVal(RGH_EG, 45, 0, 50, false);
+    SetVal(RBH_MG, 45, 0, 50, false);
+    SetVal(RBH_EG, 45, 0, 50, false);
+    SetVal(ROQ_MG, 45, 0, 50, false);
+    SetVal(ROQ_EG, 45, 0, 50, false);
+    SetVal(R_BLOCK_MG, -15, -100, 0, false);
+    SetVal(R_BLOCK_EG, 0, -100, 0, false);
+
+    // Queen parameters
+    SetVal(QSR_MG, 18, 0, 50, false);
+    SetVal(QSR_EG, 25, 0, 50, false);
+
+    // King parameters - Castling optional, king safety ignored
+    SetVal(K_NO_LUFT, 5, -50, 50, false);
+    SetVal(K_CASTLE, 8, 0, 50, false);
+
+    // Forwardness parameters - Morphy likes active pieces
+    SetVal(W_FWD, 130, -500, 500, false);
+    SetVal(N_FWD,  20, 0, 50, false);
+    SetVal(B_FWD,  22, 0, 50, false);
+    SetVal(R_FWD,  25, 0, 50, false);
+    SetVal(Q_FWD,  28, 0, 50, false);
+
+    // Mobility - Encouraged
+    SetVal(NMG0, -8, -50, 50, false);
+    SetVal(NMG1,  -3, -50, 50, false);
+    SetVal(NMG2,   0, -50, 50, false);
+    SetVal(NMG3,   5, -50, 50, false);
+    SetVal(NMG4,  10, -50, 50, false);
+    SetVal(NMG5,  15, -50, 50, false);
+    SetVal(NMG6,  22, -50, 50, false);
+    SetVal(NMG7,  28, -50, 50, false);
+    SetVal(NMG8,  35, -50, 50, false);
+
+    SetVal(NEG0, -12, -50, 50, false);
+    SetVal(NEG1,  -3, -50, 50, false);
+    SetVal(NEG2,   0, -50, 50, false);
+    SetVal(NEG3,   5, -50, 50, false);
+    SetVal(NEG4,  10, -50, 50, false);
+    SetVal(NEG5,  12, -50, 50, false);
+    SetVal(NEG6,  18, -50, 50, false);
+    SetVal(NEG7,  22, -50, 50, false);
+    SetVal(NEG8,  28, -50, 50, false);
+
+    SetVal(BMG0, -8, -50, 100, false);
+    SetVal(BMG1,  -3, -50, 100, false);
+    SetVal(BMG2,   0, -50, 100, false);
+    SetVal(BMG3,   5, -50, 100, false);
+    SetVal(BMG4,  10, -50, 100, false);
+    SetVal(BMG5,  15, -50, 100, false);
+    SetVal(BMG6,  18, -50, 100, false);
+    SetVal(BMG7,  22, -50, 100, false);
+    SetVal(BMG8,  28, -50, 100, false);
+    SetVal(BMG9,  32, -50, 100, false);
+    SetVal(BMG10, 38, -50, 100, false);
+    SetVal(BMG11, 42, -50, 100, false);
+    SetVal(BMG12, 48, -50, 100, false);
+    SetVal(BMG13, 52, -50, 100, false);
+
+    SetVal(BEG0, -12, -50, 100, false);
+    SetVal(BEG1,  -8, -50, 100, false);
+    SetVal(BEG2,  -3, -50, 100, false);
+    SetVal(BEG3,   0, -50, 100, false);
+    SetVal(BEG4,   5, -50, 100, false);
+    SetVal(BEG5,  10, -50, 100, false);
+    SetVal(BEG6,  15, -50, 100, false);
+    SetVal(BEG7,  18, -50, 100, false);
+    SetVal(BEG8,  22, -50, 100, false);
+    SetVal(BEG9,  28, -50, 100, false);
+    SetVal(BEG10, 32, -50, 100, false);
+    SetVal(BEG11, 38, -50, 100, false);
+    SetVal(BEG12, 42, -50, 100, false);
+    SetVal(BEG13, 48, -50, 100, false);
+
+    SetVal(RMG0,  -3, -50, 100, false);
+    SetVal(RMG1,  -3, -50, 100, false);
+    SetVal(RMG2,   0, -50, 100, false);
+    SetVal(RMG3,   5, -50, 100, false);
+    SetVal(RMG4,   5, -50, 100, false);
+    SetVal(RMG5,  10, -50, 100, false);
+    SetVal(RMG6,  12, -50, 100, false);
+    SetVal(RMG7,  18, -50, 100, false);
+    SetVal(RMG8,  22, -50, 100, false);
+    SetVal(RMG9,  28, -50, 100, false);
+    SetVal(RMG10, 32, -50, 100, false);
+    SetVal(RMG11, 38, -50, 100, false);
+    SetVal(RMG12, 42, -50, 100, false);
+    SetVal(RMG13, 48, -50, 100, false);
+    SetVal(RMG14, 52, -50, 100, false);
+
+    SetVal(REG0, -8, -50, 100, false);
+    SetVal(REG1, -12, -50, 100, false);
+    SetVal(REG2,  -8, -50, 100, false);
+    SetVal(REG3,   0, -50, 100, false);
+    SetVal(REG4,   5, -50, 100, false);
+    SetVal(REG5,  10, -50, 100, false);
+    SetVal(REG6,  15, -50, 100, false);
+    SetVal(REG7,  18, -50, 100, false);
+    SetVal(REG8,  22, -50, 100, false);
+    SetVal(REG9,  28, -50, 100, false);
+    SetVal(REG10, 32, -50, 100, false);
+    SetVal(REG11, 38, -50, 100, false);
+    SetVal(REG12, 42, -50, 100, false);
+    SetVal(REG13, 48, -50, 100, false);
+    SetVal(REG14, 52, -50, 100, false);
+
+    Recalculate();
+
+    // History limit - Allow risky moves
+    hist_perc = 350;
+    hist_limit = 50000;
+}
+
+void cParam::InitCapablancaStyle() {
+    // Start with DefaultWeights
+    DefaultWeights();
+
+    // Switch off weakening parameters
+    nps_limit = 0;
+    fl_weakening = false;
+    elo = 2800;
+    eval_blur = 0;
+
+    // Opening book - Capablanca's games (positional, solid)
+    book_depth = 200;
+    book_filter = 25;
+    tal_random = false;
+
+    // Timing
+    time_percentage = 100;
+
+    // Material adjustments - balanced, endgame mastery
+    SetVal(B_PAIR,  35, -100, 100, false);
+    SetVal(N_PAIR,  5, -50, 50, false);
+    SetVal(R_PAIR,  10, -50, 50, false);
+    SetVal(ELEPH, 8, -50, 50, false);
+    SetVal(A_EXC, 25, -50, 50, false);
+    SetVal(A_MIN, 35, 0, 100, false);
+    SetVal(A_MAJ, 40, 0, 100, false);
+    SetVal(A_TWO, 25, 0, 100, false);
+    SetVal(A_ALL, 45, 0, 100, false);
+
+    // King attack values - low, Capablanca avoided unnecessary complications
+    values[N_ATT1] = 4;
+    values[N_ATT2] = 2;
+    values[B_ATT1] = 5;
+    values[B_ATT2] = 2;
+    values[R_ATT1] = 8;
+    values[R_ATT2] = 4;
+    values[Q_ATT1] = 14;
+    values[Q_ATT2] = 5;
+
+    // Check threats - low
+    values[N_CHK] = 2;
+    values[B_CHK] = 3;
+    values[R_CHK] = 6;
+    values[Q_CHK] = 7;
+
+    values[R_CONTACT] = 20;
+    values[Q_CONTACT] = 30;
+
+    // King tropism - low, king safety paramount
+    values[NTR_MG] = 2;
+    values[NTR_EG] = 2;
+    values[BTR_MG] = 2;
+    values[BTR_EG] = 1;
+    values[RTR_MG] = 2;
+    values[RTR_EG] = 1;
+    values[QTR_MG] = 2;
+    values[QTR_EG] = 3;
+
+    // Varia - Capablanca style: simple, clear, endgame-oriented
+    SetVal(W_MATERIAL, 55,  0, 200, false);
+    SetVal(W_PST, 100, 0, 200, false);
+    pst_style = 0;
+    mob_style = 0;
+    draw_score = -5;  // Slight draw aversion but not forced
+    shut_up = false;
+
+    // Attack and mobility - moderate, efficiency over aggression
+    SetVal(W_OWN_ATT, 250, 0, 500, false);
+    SetVal(W_OPP_ATT, 150, 0, 500, false);
+    SetVal(W_OWN_MOB, 150, 0, 500, false);
+    SetVal(W_OPP_MOB, 120, 0, 500, false);
+
+    // Positional weights - Capablanca preferences
+    SetVal(W_THREATS, 200, 0, 500, false);
+    SetVal(W_TROPISM, 80, -500, 500, false);
+    SetVal(W_PASSERS, 150, 0, 500, false);  // Passed pawns = endgame gold
+    SetVal(W_MASS, 100, 0, 500, false);
+    SetVal(W_CHAINS, 90, 0, 500, false);
+    SetVal(W_OUTPOSTS, 140, 0, 500, false);  // Outposts are key
+    SetVal(W_LINES, 100, 0, 500, false);
+    SetVal(W_STRUCT, 120, 0, 500, false);  // Structure is everything
+    SetVal(W_SHIELD, 130, 0, 500, false);  // King safety paramount
+    SetVal(W_STORM, 100, 0, 500, false);
+    SetVal(W_CENTER, 120, 0, 500, false);
+
+    // V2: Initiative and forest terms - lower, more controlled
+    SetVal(W_INITIATIVE, 200, 0, 500, false);
+    SetVal(W_FOREST, 80, 0, 500, false);
+    SetVal(W_HUNT, 60, 0, 500, false);
+
+    // Pawn structure - solid, endgame-oriented
+    values[DB_MID] = -15;
+    values[DB_END] = -30;
+    values[ISO_MG] = -12;
+    values[ISO_EG] = -25;
+    values[ISO_OF] = -12;
+    values[BK_MID] = -10;
+    values[BK_END] = -10;
+    values[BK_OPE] = -12;
+    values[P_BIND] = 10;
+    values[P_BADBIND] = 20;
+    values[P_ISL] = 8;
+    values[P_THR] = 6;
+
+    // Pawn chain values - solid chains
+    SetVal(P_BIGCHAIN, 40, 0, 50, false);
+    SetVal(P_SMALLCHAIN, 30, 0, 50, false);
+    SetVal(P_CS1, 15, 0, 50, false);
+    SetVal(P_CS2, 10, 0, 50, false);
+    SetVal(P_CSFAIL, 35, 0, 50, false);
+
+    // Passed pawn bonuses - HIGH in endgame
+    SetVal(PMG2,   1, 0, 300, false);
+    SetVal(PMG3,   1, 0, 300, false);
+    SetVal(PMG4,   5, 0, 300, false);
+    SetVal(PMG5,  15, 0, 300, false);
+    SetVal(PMG6,  35, 0, 300, false);
+    SetVal(PMG7,  70, 0, 300, false);
+
+    SetVal(PEG2,   10, 0, 300, false);
+    SetVal(PEG3,  20, 0, 300, false);
+    SetVal(PEG4,  35, 0, 300, false);
+    SetVal(PEG5,  60, 0, 300, false);
+    SetVal(PEG6, 100, 0, 300, false);
+    SetVal(PEG7, 160, 0, 300, false);
+
+    // Candidate passer
+    SetVal(CMG2, 1, 0, 300, false);
+    SetVal(CMG3, 1, 0, 300, false);
+    SetVal(CMG4, 5, 0, 300, false);
+    SetVal(CMG5, 15, 0, 300, false);
+    SetVal(CMG6, 30, 0, 300, false);
+    SetVal(CMG7, 60, 0, 300, false);
+
+    SetVal(CEG2, 10, 0, 300, false);
+    SetVal(CEG3, 15, 0, 300, false);
+    SetVal(CEG4, 25, 0, 300, false);
+    SetVal(CEG5, 50, 0, 300, false);
+    SetVal(CEG6, 80, 0, 300, false);
+    SetVal(CEG7, 140, 0, 300, false);
+
+    // King's pawn shield - Capablanca valued king safety
+    SetVal(P_SH_NONE, -30, -50, 50, false);
+    SetVal(P_SH_2,   10, -50, 50, false);
+    SetVal(P_SH_3,    0, -50, 50, false);
+    SetVal(P_SH_4,   -5, -50, 50, false);
+    SetVal(P_SH_5,  -10, -50, 50, false);
+    SetVal(P_SH_6,  -15, -50, 50, false);
+    SetVal(P_SH_7,  -20, -50, 50, false);
+
+    // Pawn storm - LOW, king safety first
+    SetVal(P_ST_OPEN, 10, -50, 50, false);
+    SetVal(P_ST_3, 10, -50, 50, false);
+    SetVal(P_ST_4, 10, -50, 50, false);
+    SetVal(P_ST_5, 5, -50, 50, false);
+
+    // Knight parameters - disciplined
+    SetVal(N_TRAP, -150, -300, 0, false);
+    SetVal(N_BLOCK, -15, -50, 0, false);
+    SetVal(N_OWH, -5, -50, 0, false);
+    SetVal(N_REACH, 10, 0, 50, false);
+    SetVal(BN_SHIELD,  8,  0, 50, false);
+
+    // Bishop parameters - good bishops, bad bishops avoided
+    SetVal(B_FIANCH, 30, 0, 50, false);
+    SetVal(B_KING, 25, 0, 50, false);
+    SetVal(B_BADF, -25, -50, 0, false);
+    SetVal(B_TRAP_A2, -120, -300, 0, false);
+    SetVal(B_TRAP_A3, -40, -300, 0, false);
+    SetVal(B_BLOCK, -40, -100, 0, false);
+    SetVal(B_BF_MG, -10, -50, 0, false);
+    SetVal(B_BF_EG, -18, -50, 0, false);
+    SetVal(B_WING, 8, 0, 50, false);
+    SetVal(B_OWH, -5, -50, 0, false);
+    SetVal(B_REACH, 5, 0, 50, false);
+    SetVal(B_TOUCH, 8, 0, 50, false);
+    SetVal(B_OWN_P, -2, -50, 0, false);
+    SetVal(B_OPP_P, 1, -50, 50, false);
+    SetVal(B_RETURN, 10, 0, 50, false);
+
+    // Rook parameters - rooks on open files, 7th rank
+    SetVal(RSR_MG, 20, 0, 50, false);
+    SetVal(RSR_EG, 40, 0, 50, false);
+    SetVal(RS2_MG, 25, 0, 50, false);
+    SetVal(RS2_EG, 45, 0, 50, false);
+    SetVal(ROF_MG, 35, 0, 50, false);
+    SetVal(ROF_EG, 40, 0, 50, false);
+    SetVal(RGH_MG, 25, 0, 50, false);
+    SetVal(RGH_EG, 35, 0, 50, false);
+    SetVal(RBH_MG, 15, 0, 50, false);
+    SetVal(RBH_EG, 25, 0, 50, false);
+    SetVal(ROQ_MG, 12, 0, 50, false);
+    SetVal(ROQ_EG, 20, 0, 50, false);
+    SetVal(R_BLOCK_MG, -40, -100, 0, false);
+    SetVal(R_BLOCK_EG, -20, -100, 0, false);
+
+    // Queen parameters
+    SetVal(QSR_MG, 5, 0, 50, false);
+    SetVal(QSR_EG, 15, 0, 50, false);
+
+    // King parameters - castling important, luft essential
+    SetVal(K_NO_LUFT, -20, -50, 50, false);
+    SetVal(K_CASTLE, 35, 0, 50, false);
+
+    // Forwardness parameters - controlled
+    SetVal(W_FWD, 90, -500, 500, false);
+    SetVal(N_FWD,  12, 0, 50, false);
+    SetVal(B_FWD,  12, 0, 50, false);
+    SetVal(R_FWD,  18, 0, 50, false);
+    SetVal(Q_FWD,  20, 0, 50, false);
+
+    // Mobility - balanced
+    SetVal(NMG0, -10, -50, 50, false);
+    SetVal(NMG1,  -5, -50, 50, false);
+    SetVal(NMG2,   0, -50, 50, false);
+    SetVal(NMG3,   5, -50, 50, false);
+    SetVal(NMG4,  10, -50, 50, false);
+    SetVal(NMG5,  15, -50, 50, false);
+    SetVal(NMG6,  25, -50, 50, false);
+    SetVal(NMG7,  30, -50, 50, false);
+    SetVal(NMG8,  40, -50, 50, false);
+
+    SetVal(NEG0, -15, -50, 50, false);
+    SetVal(NEG1,  -5, -50, 50, false);
+    SetVal(NEG2,   0, -50, 50, false);
+    SetVal(NEG3,   5, -50, 50, false);
+    SetVal(NEG4,  10, -50, 50, false);
+    SetVal(NEG5,  15, -50, 50, false);
+    SetVal(NEG6,  20, -50, 50, false);
+    SetVal(NEG7,  25, -50, 50, false);
+    SetVal(NEG8,  30, -50, 50, false);
+
+    SetVal(BMG0, -10, -50, 100, false);
+    SetVal(BMG1,  -5, -50, 100, false);
+    SetVal(BMG2,   0, -50, 100, false);
+    SetVal(BMG3,   5, -50, 100, false);
+    SetVal(BMG4,  10, -50, 100, false);
+    SetVal(BMG5,  15, -50, 100, false);
+    SetVal(BMG6,  20, -50, 100, false);
+    SetVal(BMG7,  25, -50, 100, false);
+    SetVal(BMG8,  30, -50, 100, false);
+    SetVal(BMG9,  35, -50, 100, false);
+    SetVal(BMG10, 40, -50, 100, false);
+    SetVal(BMG11, 45, -50, 100, false);
+    SetVal(BMG12, 50, -50, 100, false);
+    SetVal(BMG13, 55, -50, 100, false);
+
+    SetVal(BEG0, -15, -50, 100, false);
+    SetVal(BEG1, -10, -50, 100, false);
+    SetVal(BEG2,  -5, -50, 100, false);
+    SetVal(BEG3,   0, -50, 100, false);
+    SetVal(BEG4,   5, -50, 100, false);
+    SetVal(BEG5,  10, -50, 100, false);
+    SetVal(BEG6,  15, -50, 100, false);
+    SetVal(BEG7,  20, -50, 100, false);
+    SetVal(BEG8,  25, -50, 100, false);
+    SetVal(BEG9,  30, -50, 100, false);
+    SetVal(BEG10, 35, -50, 100, false);
+    SetVal(BEG11, 40, -50, 100, false);
+    SetVal(BEG12, 45, -50, 100, false);
+    SetVal(BEG13, 50, -50, 100, false);
+
+    SetVal(RMG0,  -5, -50, 100, false);
+    SetVal(RMG1,  -5, -50, 100, false);
+    SetVal(RMG2,   0, -50, 100, false);
+    SetVal(RMG3,   5, -50, 100, false);
+    SetVal(RMG4,   5, -50, 100, false);
+    SetVal(RMG5,  10, -50, 100, false);
+    SetVal(RMG6,  15, -50, 100, false);
+    SetVal(RMG7,  20, -50, 100, false);
+    SetVal(RMG8,  25, -50, 100, false);
+    SetVal(RMG9,  30, -50, 100, false);
+    SetVal(RMG10, 35, -50, 100, false);
+    SetVal(RMG11, 40, -50, 100, false);
+    SetVal(RMG12, 45, -50, 100, false);
+    SetVal(RMG13, 50, -50, 100, false);
+    SetVal(RMG14, 55, -50, 100, false);
+
+    SetVal(REG0, -10, -50, 100, false);
+    SetVal(REG1, -15, -50, 100, false);
+    SetVal(REG2, -10, -50, 100, false);
+    SetVal(REG3,   0, -50, 100, false);
+    SetVal(REG4,   5, -50, 100, false);
+    SetVal(REG5,  10, -50, 100, false);
+    SetVal(REG6,  15, -50, 100, false);
+    SetVal(REG7,  20, -50, 100, false);
+    SetVal(REG8,  25, -50, 100, false);
+    SetVal(REG9,  30, -50, 100, false);
+    SetVal(REG10, 35, -50, 100, false);
+    SetVal(REG11, 40, -50, 100, false);
+    SetVal(REG12, 45, -50, 100, false);
+    SetVal(REG13, 50, -50, 100, false);
+    SetVal(REG14, 55, -50, 100, false);
+
+    Recalculate();
+
+    // History limit - conservative
+    hist_perc = 150;
+    hist_limit = 20000;
+}
+
+void cParam::InitFischerStyle() {
+    // Start with DefaultWeights
+    DefaultWeights();
+
+    // Switch off weakening parameters
+    nps_limit = 0;
+    fl_weakening = false;
+    elo = 2800;
+    eval_blur = 0;
+
+    // Opening book - Fischer's games (1.e4, Sicilian, King's Indian)
+    book_depth = 256;
+    book_filter = 20;
+    tal_random = false;
+
+    // Timing
+    time_percentage = 100;
+
+    // Material adjustments - Fischer's precise evaluation
+    SetVal(B_PAIR,  40, -100, 100, false);
+    SetVal(N_PAIR,  10, -50, 50, false);
+    SetVal(R_PAIR,  15, -50, 50, false);
+    SetVal(ELEPH, 10, -50, 50, false);
+    SetVal(A_EXC, 30, -50, 50, false);
+    SetVal(A_MIN, 40, 0, 100, false);
+    SetVal(A_MAJ, 45, 0, 100, false);
+    SetVal(A_TWO, 30, 0, 100, false);
+    SetVal(A_ALL, 50, 0, 100, false);
+
+    // King attack values - high but calculated
+    values[N_ATT1] = 8;
+    values[N_ATT2] = 4;
+    values[B_ATT1] = 10;
+    values[B_ATT2] = 5;
+    values[R_ATT1] = 14;
+    values[R_ATT2] = 7;
+    values[Q_ATT1] = 25;
+    values[Q_ATT2] = 10;
+
+    // Check threats - precise, not speculative
+    values[N_CHK] = 4;
+    values[B_CHK] = 6;
+    values[R_CHK] = 10;
+    values[Q_CHK] = 11;
+
+    values[R_CONTACT] = 28;
+    values[Q_CONTACT] = 40;
+
+    // King tropism - high but disciplined
+    values[NTR_MG] = 5;
+    values[NTR_EG] = 4;
+    values[BTR_MG] = 4;
+    values[BTR_EG] = 3;
+    values[RTR_MG] = 4;
+    values[RTR_EG] = 3;
+    values[QTR_MG] = 5;
+    values[QTR_EG] = 7;
+
+    // Varia - Fischer style: concrete, accurate, fighting
+    SetVal(W_MATERIAL, 58,  0, 200, false);
+    SetVal(W_PST, 95, 0, 200, false);
+    pst_style = 0;
+    mob_style = 0;
+    draw_score = -20; // Fischer hated draws
+    shut_up = false;
+
+    // Attack and mobility - high but accurate
+    SetVal(W_OWN_ATT, 350, 0, 500, false);
+    SetVal(W_OPP_ATT, 120, 0, 500, false);
+    SetVal(W_OWN_MOB, 180, 0, 500, false);
+    SetVal(W_OPP_MOB, 110, 0, 500, false);
+
+    // Positional weights - Fischer preferences
+    SetVal(W_THREATS, 250, 0, 500, false);
+    SetVal(W_TROPISM, 130, -500, 500, false);
+    SetVal(W_PASSERS, 120, 0, 500, false);
+    SetVal(W_MASS, 85, 0, 500, false);
+    SetVal(W_CHAINS, 80, 0, 500, false);
+    SetVal(W_OUTPOSTS, 130, 0, 500, false);
+    SetVal(W_LINES, 140, 0, 500, false);
+    SetVal(W_STRUCT, 100, 0, 500, false);
+    SetVal(W_SHIELD, 110, 0, 500, false);
+    SetVal(W_STORM, 220, 0, 500, false);
+    SetVal(W_CENTER, 120, 0, 500, false);
+
+    // V2: Initiative and forest terms
+    SetVal(W_INITIATIVE, 300, 0, 500, false);
+    SetVal(W_FOREST, 140, 0, 500, false);
+    SetVal(W_HUNT, 100, 0, 500, false);
+
+    // Pawn structure - Fischer's precise handling
+    values[DB_MID] = -12;
+    values[DB_END] = -23;
+    values[ISO_MG] = -10;
+    values[ISO_EG] = -20;
+    values[ISO_OF] = -10;
+    values[BK_MID] = -8;
+    values[BK_END] = -8;
+    values[BK_OPE] = -10;
+    values[P_BIND] = 8;
+    values[P_BADBIND] = 15;
+    values[P_ISL] = 5;
+    values[P_THR] = 12;
+
+    // Pawn chain values - breaks chains when needed
+    SetVal(P_BIGCHAIN, 10, 0, 50, false);
+    SetVal(P_SMALLCHAIN, 8, 0, 50, false);
+    SetVal(P_CS1, 30, 0, 50, false);
+    SetVal(P_CS2, 25, 0, 50, false);
+    SetVal(P_CSFAIL, 15, 0, 50, false);
+
+    // Passed pawn bonuses - precise evaluation
+    SetVal(PMG2,   1, 0, 300, false);
+    SetVal(PMG3,   1, 0, 300, false);
+    SetVal(PMG4,   5, 0, 300, false);
+    SetVal(PMG5,  15, 0, 300, false);
+    SetVal(PMG6,  30, 0, 300, false);
+    SetVal(PMG7,  60, 0, 300, false);
+
+    SetVal(PEG2,   5, 0, 300, false);
+    SetVal(PEG3,  10, 0, 300, false);
+    SetVal(PEG4,  20, 0, 300, false);
+    SetVal(PEG5,  40, 0, 300, false);
+    SetVal(PEG6,  70, 0, 300, false);
+    SetVal(PEG7, 120, 0, 300, false);
+
+    // Candidate passer
+    SetVal(CMG2, 1, 0, 300, false);
+    SetVal(CMG3, 1, 0, 300, false);
+    SetVal(CMG4, 3, 0, 300, false);
+    SetVal(CMG5, 10, 0, 300, false);
+    SetVal(CMG6, 20, 0, 300, false);
+    SetVal(CMG7, 40, 0, 300, false);
+
+    SetVal(CEG2, 5, 0, 300, false);
+    SetVal(CEG3, 8, 0, 300, false);
+    SetVal(CEG4, 15, 0, 300, false);
+    SetVal(CEG5, 30, 0, 300, false);
+    SetVal(CEG6, 50, 0, 300, false);
+    SetVal(CEG7, 100, 0, 300, false);
+
+    // King's pawn shield - Fischer took care but not paranoid
+    SetVal(P_SH_NONE, 0, -50, 50, false);
+    SetVal(P_SH_2,   5, -50, 50, false);
+    SetVal(P_SH_3,    0, -50, 50, false);
+    SetVal(P_SH_4,    0, -50, 50, false);
+    SetVal(P_SH_5,    0, -50, 50, false);
+    SetVal(P_SH_6,    0, -50, 50, false);
+    SetVal(P_SH_7,    0, -50, 50, false);
+
+    // Pawn storm - HIGH, Fischer loved king attacks
+    SetVal(P_ST_OPEN, -30, -50, 50, false);
+    SetVal(P_ST_3, -50, -50, 50, false);
+    SetVal(P_ST_4, -50, -50, 50, false);
+    SetVal(P_ST_5, -20, -50, 50, false);
+
+    // Knight parameters - precise
+    SetVal(N_TRAP, -120, -300, 0, false);
+    SetVal(N_BLOCK, -10, -50, 0, false);
+    SetVal(N_OWH, -2, -50, 0, false);
+    SetVal(N_REACH, 15, 0, 50, false);
+    SetVal(BN_SHIELD,  10,  0, 50, false);
+
+    // Bishop parameters - good bishops, bad bishops punished
+    SetVal(B_FIANCH, 28, 0, 50, false);
+    SetVal(B_KING, 30, 0, 50, false);
+    SetVal(B_BADF, -20, -50, 0, false);
+    SetVal(B_TRAP_A2, -100, -300, 0, false);
+    SetVal(B_TRAP_A3, -30, -300, 0, false);
+    SetVal(B_BLOCK, -30, -100, 0, false);
+    SetVal(B_BF_MG, -8, -50, 0, false);
+    SetVal(B_BF_EG, -15, -50, 0, false);
+    SetVal(B_WING, 12, 0, 50, false);
+    SetVal(B_OWH, -3, -50, 0, false);
+    SetVal(B_REACH, 8, 0, 50, false);
+    SetVal(B_TOUCH, 10, 0, 50, false);
+    SetVal(B_OWN_P, -1, -50, 0, false);
+    SetVal(B_OPP_P, 0, -50, 50, false);
+    SetVal(B_RETURN, 12, 0, 50, false);
+
+    // Rook parameters - active rooks
+    SetVal(RSR_MG, 50, 0, 50, false);
+    SetVal(RSR_EG, 50, 0, 50, false);
+    SetVal(RS2_MG, 50, 0, 50, false);
+    SetVal(RS2_EG, 50, 0, 50, false);
+    SetVal(ROF_MG, 50, 0, 50, false);
+    SetVal(ROF_EG, 50, 0, 50, false);
+    SetVal(RGH_MG, 50, 0, 50, false);
+    SetVal(RGH_EG, 50, 0, 50, false);
+    SetVal(RBH_MG, 50, 0, 50, false);
+    SetVal(RBH_EG, 50, 0, 50, false);
+    SetVal(ROQ_MG, 50, 0, 50, false);
+    SetVal(ROQ_EG, 50, 0, 50, false);
+    SetVal(R_BLOCK_MG, -20, -100, 0, false);
+    SetVal(R_BLOCK_EG, 0, -100, 0, false);
+
+    // Queen parameters
+    SetVal(QSR_MG, 20, 0, 50, false);
+    SetVal(QSR_EG, 30, 0, 50, false);
+
+    // King parameters - castling when needed
+    SetVal(K_NO_LUFT, -5, -50, 50, false);
+    SetVal(K_CASTLE, 15, 0, 50, false);
+
+    // Forwardness parameters - Fischer's active pieces
+    SetVal(W_FWD, 120, -500, 500, false);
+    SetVal(N_FWD,  18, 0, 50, false);
+    SetVal(B_FWD,  18, 0, 50, false);
+    SetVal(R_FWD,  22, 0, 50, false);
+    SetVal(Q_FWD,  25, 0, 50, false);
+
+    // Mobility - encouraged
+    SetVal(NMG0, -10, -50, 50, false);
+    SetVal(NMG1,  -5, -50, 50, false);
+    SetVal(NMG2,   0, -50, 50, false);
+    SetVal(NMG3,   5, -50, 50, false);
+    SetVal(NMG4,  10, -50, 50, false);
+    SetVal(NMG5,  15, -50, 50, false);
+    SetVal(NMG6,  25, -50, 50, false);
+    SetVal(NMG7,  30, -50, 50, false);
+    SetVal(NMG8,  40, -50, 50, false);
+
+    SetVal(NEG0, -15, -50, 50, false);
+    SetVal(NEG1,  -5, -50, 50, false);
+    SetVal(NEG2,   0, -50, 50, false);
+    SetVal(NEG3,   5, -50, 50, false);
+    SetVal(NEG4,  10, -50, 50, false);
+    SetVal(NEG5,  15, -50, 50, false);
+    SetVal(NEG6,  20, -50, 50, false);
+    SetVal(NEG7,  25, -50, 50, false);
+    SetVal(NEG8,  30, -50, 50, false);
+
+    SetVal(BMG0, -10, -50, 100, false);
+    SetVal(BMG1,  -5, -50, 100, false);
+    SetVal(BMG2,   0, -50, 100, false);
+    SetVal(BMG3,   5, -50, 100, false);
+    SetVal(BMG4,  10, -50, 100, false);
+    SetVal(BMG5,  15, -50, 100, false);
+    SetVal(BMG6,  20, -50, 100, false);
+    SetVal(BMG7,  25, -50, 100, false);
+    SetVal(BMG8,  30, -50, 100, false);
+    SetVal(BMG9,  35, -50, 100, false);
+    SetVal(BMG10, 40, -50, 100, false);
+    SetVal(BMG11, 45, -50, 100, false);
+    SetVal(BMG12, 50, -50, 100, false);
+    SetVal(BMG13, 55, -50, 100, false);
+
+    SetVal(BEG0, -15, -50, 100, false);
+    SetVal(BEG1, -10, -50, 100, false);
+    SetVal(BEG2,  -5, -50, 100, false);
+    SetVal(BEG3,   0, -50, 100, false);
+    SetVal(BEG4,   5, -50, 100, false);
+    SetVal(BEG5,  10, -50, 100, false);
+    SetVal(BEG6,  15, -50, 100, false);
+    SetVal(BEG7,  20, -50, 100, false);
+    SetVal(BEG8,  25, -50, 100, false);
+    SetVal(BEG9,  30, -50, 100, false);
+    SetVal(BEG10, 35, -50, 100, false);
+    SetVal(BEG11, 40, -50, 100, false);
+    SetVal(BEG12, 45, -50, 100, false);
+    SetVal(BEG13, 50, -50, 100, false);
+
+    SetVal(RMG0,  -5, -50, 100, false);
+    SetVal(RMG1,  -5, -50, 100, false);
+    SetVal(RMG2,   0, -50, 100, false);
+    SetVal(RMG3,   5, -50, 100, false);
+    SetVal(RMG4,   5, -50, 100, false);
+    SetVal(RMG5,  10, -50, 100, false);
+    SetVal(RMG6,  15, -50, 100, false);
+    SetVal(RMG7,  20, -50, 100, false);
+    SetVal(RMG8,  25, -50, 100, false);
+    SetVal(RMG9,  30, -50, 100, false);
+    SetVal(RMG10, 35, -50, 100, false);
+    SetVal(RMG11, 40, -50, 100, false);
+    SetVal(RMG12, 45, -50, 100, false);
+    SetVal(RMG13, 50, -50, 100, false);
+    SetVal(RMG14, 55, -50, 100, false);
+
+    SetVal(REG0, -10, -50, 100, false);
+    SetVal(REG1, -15, -50, 100, false);
+    SetVal(REG2, -10, -50, 100, false);
+    SetVal(REG3,   0, -50, 100, false);
+    SetVal(REG4,   5, -50, 100, false);
+    SetVal(REG5,  10, -50, 100, false);
+    SetVal(REG6,  15, -50, 100, false);
+    SetVal(REG7,  20, -50, 100, false);
+    SetVal(REG8,  25, -50, 100, false);
+    SetVal(REG9,  30, -50, 100, false);
+    SetVal(REG10, 35, -50, 100, false);
+    SetVal(REG11, 40, -50, 100, false);
+    SetVal(REG12, 45, -50, 100, false);
+    SetVal(REG13, 50, -50, 100, false);
+    SetVal(REG14, 55, -50, 100, false);
+
+    Recalculate();
+
+    // History limit - balanced
+    hist_perc = 200;
+    hist_limit = 30000;
+}
+
+void cParam::InitPetrosianStyle() {
+    // Start with DefaultWeights
+    DefaultWeights();
+
+    // Switch off weakening parameters
+    nps_limit = 0;
+    fl_weakening = false;
+    elo = 2800;
+    eval_blur = 0;
+
+    // Opening book - Petrosian's games (prophylaxis, closed positions)
+    book_depth = 200;
+    book_filter = 30;
+    tal_random = false;
+
+    // Timing
+    time_percentage = 100;
+
+    // Material adjustments - prophylaxis over material
+    SetVal(B_PAIR,  30, -100, 100, false);
+    SetVal(N_PAIR,  5, -50, 50, false);
+    SetVal(R_PAIR,  10, -50, 50, false);
+    SetVal(ELEPH, 8, -50, 50, false);
+    SetVal(A_EXC, 25, -50, 50, false);
+    SetVal(A_MIN, 35, 0, 100, false);
+    SetVal(A_MAJ, 40, 0, 100, false);
+    SetVal(A_TWO, 25, 0, 100, false);
+    SetVal(A_ALL, 45, 0, 100, false);
+
+    // King attack values - LOW, Petrosian prevented attacks
+    values[N_ATT1] = 2;
+    values[N_ATT2] = 1;
+    values[B_ATT1] = 3;
+    values[B_ATT2] = 1;
+    values[R_ATT1] = 5;
+    values[R_ATT2] = 2;
+    values[Q_ATT1] = 8;
+    values[Q_ATT2] = 3;
+
+    // Check threats - very low
+    values[N_CHK] = 1;
+    values[B_CHK] = 2;
+    values[R_CHK] = 3;
+    values[Q_CHK] = 4;
+
+    values[R_CONTACT] = 12;
+    values[Q_CONTACT] = 18;
+
+    // King tropism - LOW, safety first
+    values[NTR_MG] = 1;
+    values[NTR_EG] = 1;
+    values[BTR_MG] = 1;
+    values[BTR_EG] = 1;
+    values[RTR_MG] = 1;
+    values[RTR_EG] = 1;
+    values[QTR_MG] = 1;
+    values[QTR_EG] = 2;
+
+    // Varia - Petrosian style: prophylaxis, safety, endgame technique
+    SetVal(W_MATERIAL, 50,  0, 200, false);
+    SetVal(W_PST, 100, 0, 200, false);
+    pst_style = 0;
+    mob_style = 0;
+    draw_score = 0; // Petrosian accepted draws
+    shut_up = false;
+
+    // Attack and mobility - LOW own attack, HIGH opponent restriction
+    SetVal(W_OWN_ATT, 150, 0, 500, false);
+    SetVal(W_OPP_ATT, 250, 0, 500, false); // Prevent opponent's plans!
+    SetVal(W_OWN_MOB, 120, 0, 500, false);
+    SetVal(W_OPP_MOB, 200, 0, 500, false);
+
+    // Positional weights - Petrosian preferences
+    SetVal(W_THREATS, 150, 0, 500, false);
+    SetVal(W_TROPISM, 50, -500, 500, false);
+    SetVal(W_PASSERS, 100, 0, 500, false);
+    SetVal(W_MASS, 100, 0, 500, false);
+    SetVal(W_CHAINS, 100, 0, 500, false);
+    SetVal(W_OUTPOSTS, 100, 0, 500, false);
+    SetVal(W_LINES, 80, 0, 500, false);
+    SetVal(W_STRUCT, 150, 0, 500, false); // Structure is king
+    SetVal(W_SHIELD, 160, 0, 500, false); // King safety paramount
+    SetVal(W_STORM, 50, 0, 500, false);
+    SetVal(W_CENTER, 100, 0, 500, false);
+
+    // V2: Initiative and forest terms - minimal
+    SetVal(W_INITIATIVE, 100, 0, 500, false);
+    SetVal(W_FOREST, 50, 0, 500, false);
+    SetVal(W_HUNT, 30, 0, 500, false);
+
+    // Pawn structure - solid, prophylactic
+    values[DB_MID] = -15;
+    values[DB_END] = -30;
+    values[ISO_MG] = -12;
+    values[ISO_EG] = -25;
+    values[ISO_OF] = -12;
+    values[BK_MID] = -10;
+    values[BK_END] = -10;
+    values[BK_OPE] = -12;
+    values[P_BIND] = 12;
+    values[P_BADBIND] = 25;
+    values[P_ISL] = 8;
+    values[P_THR] = 5;
+
+    // Pawn chain values - solid chains, prophylactic restraint
+    SetVal(P_BIGCHAIN, 45, 0, 50, false);
+    SetVal(P_SMALLCHAIN, 35, 0, 50, false);
+    SetVal(P_CS1, 10, 0, 50, false);
+    SetVal(P_CS2, 5, 0, 50, false);
+    SetVal(P_CSFAIL, 40, 0, 50, false);
+
+    // Passed pawn bonuses - cautious
+    SetVal(PMG2,   1, 0, 300, false);
+    SetVal(PMG3,   1, 0, 300, false);
+    SetVal(PMG4,   5, 0, 300, false);
+    SetVal(PMG5,  15, 0, 300, false);
+    SetVal(PMG6,  30, 0, 300, false);
+    SetVal(PMG7,  60, 0, 300, false);
+
+    SetVal(PEG2,   5, 0, 300, false);
+    SetVal(PEG3,  10, 0, 300, false);
+    SetVal(PEG4,  20, 0, 300, false);
+    SetVal(PEG5,  40, 0, 300, false);
+    SetVal(PEG6,  70, 0, 300, false);
+    SetVal(PEG7, 120, 0, 300, false);
+
+    // Candidate passer
+    SetVal(CMG2, 1, 0, 300, false);
+    SetVal(CMG3, 1, 0, 300, false);
+    SetVal(CMG4, 3, 0, 300, false);
+    SetVal(CMG5, 10, 0, 300, false);
+    SetVal(CMG6, 20, 0, 300, false);
+    SetVal(CMG7, 40, 0, 300, false);
+
+    SetVal(CEG2, 5, 0, 300, false);
+    SetVal(CEG3, 8, 0, 300, false);
+    SetVal(CEG4, 15, 0, 300, false);
+    SetVal(CEG5, 30, 0, 300, false);
+    SetVal(CEG6, 50, 0, 300, false);
+    SetVal(CEG7, 100, 0, 300, false);
+
+    // King's pawn shield - Petrosian built fortresses
+    SetVal(P_SH_NONE, -40, -50, 50, false);
+    SetVal(P_SH_2,   20, -50, 50, false);
+    SetVal(P_SH_3,   10, -50, 50, false);
+    SetVal(P_SH_4,    5, -50, 50, false);
+    SetVal(P_SH_5,    0, -50, 50, false);
+    SetVal(P_SH_6,    0, -50, 50, false);
+    SetVal(P_SH_7,    0, -50, 50, false);
+
+    // Pawn storm - LOW, Petrosian prevented enemy storms
+    SetVal(P_ST_OPEN, 15, -50, 50, false);
+    SetVal(P_ST_3, 20, -50, 50, false);
+    SetVal(P_ST_4, 20, -50, 50, false);
+    SetVal(P_ST_5, 10, -50, 50, false);
+
+    // Knight parameters - defensive, outpost-oriented
+    SetVal(N_TRAP, -200, -300, 0, false);
+    SetVal(N_BLOCK, -20, -50, 0, false);
+    SetVal(N_OWH, -10, -50, 0, false);
+    SetVal(N_REACH, 8, 0, 50, false);
+    SetVal(BN_SHIELD,  15,  0, 50, false);
+
+    // Bishop parameters - good bishops, bad bishops neutralized
+    SetVal(B_FIANCH, 35, 0, 50, false);
+    SetVal(B_KING, 25, 0, 50, false);
+    SetVal(B_BADF, -30, -50, 0, false);
+    SetVal(B_TRAP_A2, -150, -300, 0, false);
+    SetVal(B_TRAP_A3, -50, -300, 0, false);
+    SetVal(B_BLOCK, -50, -100, 0, false);
+    SetVal(B_BF_MG, -12, -50, 0, false);
+    SetVal(B_BF_EG, -20, -50, 0, false);
+    SetVal(B_WING, 5, 0, 50, false);
+    SetVal(B_OWH, -8, -50, 0, false);
+    SetVal(B_REACH, 5, 0, 50, false);
+    SetVal(B_TOUCH, 8, 0, 50, false);
+    SetVal(B_OWN_P, -2, -50, 0, false);
+    SetVal(B_OPP_P, 2, -50, 50, false);
+    SetVal(B_RETURN, 8, 0, 50, false);
+
+    // Rook parameters - rooks on open files, prophylaxis
+    SetVal(RSR_MG, 15, 0, 50, false);
+    SetVal(RSR_EG, 35, 0, 50, false);
+    SetVal(RS2_MG, 20, 0, 50, false);
+    SetVal(RS2_EG, 40, 0, 50, false);
+    SetVal(ROF_MG, 30, 0, 50, false);
+    SetVal(ROF_EG, 35, 0, 50, false);
+    SetVal(RGH_MG, 20, 0, 50, false);
+    SetVal(RGH_EG, 30, 0, 50, false);
+    SetVal(RBH_MG, 10, 0, 50, false);
+    SetVal(RBH_EG, 20, 0, 50, false);
+    SetVal(ROQ_MG, 10, 0, 50, false);
+    SetVal(ROQ_EG, 15, 0, 50, false);
+    SetVal(R_BLOCK_MG, -45, -100, 0, false);
+    SetVal(R_BLOCK_EG, -25, -100, 0, false);
+
+    // Queen parameters
+    SetVal(QSR_MG, 3, 0, 50, false);
+    SetVal(QSR_EG, 10, 0, 50, false);
+
+    // King parameters - castling essential, luft mandatory
+    SetVal(K_NO_LUFT, -25, -50, 50, false);
+    SetVal(K_CASTLE, 40, 0, 50, false);
+
+    // Forwardness parameters - restrained
+    SetVal(W_FWD, 80, -500, 500, false);
+    SetVal(N_FWD,  10, 0, 50, false);
+    SetVal(B_FWD,  10, 0, 50, false);
+    SetVal(R_FWD,  15, 0, 50, false);
+    SetVal(Q_FWD,  18, 0, 50, false);
+
+    // Mobility - balanced, restrict opponent
+    SetVal(NMG0, -10, -50, 50, false);
+    SetVal(NMG1,  -5, -50, 50, false);
+    SetVal(NMG2,   0, -50, 50, false);
+    SetVal(NMG3,   5, -50, 50, false);
+    SetVal(NMG4,  10, -50, 50, false);
+    SetVal(NMG5,  15, -50, 50, false);
+    SetVal(NMG6,  20, -50, 50, false);
+    SetVal(NMG7,  25, -50, 50, false);
+    SetVal(NMG8,  30, -50, 50, false);
+
+    SetVal(NEG0, -15, -50, 50, false);
+    SetVal(NEG1,  -5, -50, 50, false);
+    SetVal(NEG2,   0, -50, 50, false);
+    SetVal(NEG3,   5, -50, 50, false);
+    SetVal(NEG4,  10, -50, 50, false);
+    SetVal(NEG5,  15, -50, 50, false);
+    SetVal(NEG6,  20, -50, 50, false);
+    SetVal(NEG7,  25, -50, 50, false);
+    SetVal(NEG8,  30, -50, 50, false);
+
+    SetVal(BMG0, -10, -50, 100, false);
+    SetVal(BMG1,  -5, -50, 100, false);
+    SetVal(BMG2,   0, -50, 100, false);
+    SetVal(BMG3,   5, -50, 100, false);
+    SetVal(BMG4,  10, -50, 100, false);
+    SetVal(BMG5,  15, -50, 100, false);
+    SetVal(BMG6,  20, -50, 100, false);
+    SetVal(BMG7,  25, -50, 100, false);
+    SetVal(BMG8,  30, -50, 100, false);
+    SetVal(BMG9,  35, -50, 100, false);
+    SetVal(BMG10, 40, -50, 100, false);
+    SetVal(BMG11, 45, -50, 100, false);
+    SetVal(BMG12, 50, -50, 100, false);
+    SetVal(BMG13, 55, -50, 100, false);
+
+    SetVal(BEG0, -15, -50, 100, false);
+    SetVal(BEG1, -10, -50, 100, false);
+    SetVal(BEG2,  -5, -50, 100, false);
+    SetVal(BEG3,   0, -50, 100, false);
+    SetVal(BEG4,   5, -50, 100, false);
+    SetVal(BEG5,  10, -50, 100, false);
+    SetVal(BEG6,  15, -50, 100, false);
+    SetVal(BEG7,  20, -50, 100, false);
+    SetVal(BEG8,  25, -50, 100, false);
+    SetVal(BEG9,  30, -50, 100, false);
+    SetVal(BEG10, 35, -50, 100, false);
+    SetVal(BEG11, 40, -50, 100, false);
+    SetVal(BEG12, 45, -50, 100, false);
+    SetVal(BEG13, 50, -50, 100, false);
+
+    SetVal(RMG0,  -5, -50, 100, false);
+    SetVal(RMG1,  -5, -50, 100, false);
+    SetVal(RMG2,   0, -50, 100, false);
+    SetVal(RMG3,   5, -50, 100, false);
+    SetVal(RMG4,   5, -50, 100, false);
+    SetVal(RMG5,  10, -50, 100, false);
+    SetVal(RMG6,  15, -50, 100, false);
+    SetVal(RMG7,  20, -50, 100, false);
+    SetVal(RMG8,  25, -50, 100, false);
+    SetVal(RMG9,  30, -50, 100, false);
+    SetVal(RMG10, 35, -50, 100, false);
+    SetVal(RMG11, 40, -50, 100, false);
+    SetVal(RMG12, 45, -50, 100, false);
+    SetVal(RMG13, 50, -50, 100, false);
+    SetVal(RMG14, 55, -50, 100, false);
+
+    SetVal(REG0, -10, -50, 100, false);
+    SetVal(REG1, -15, -50, 100, false);
+    SetVal(REG2, -10, -50, 100, false);
+    SetVal(REG3,   0, -50, 100, false);
+    SetVal(REG4,   5, -50, 100, false);
+    SetVal(REG5,  10, -50, 100, false);
+    SetVal(REG6,  15, -50, 100, false);
+    SetVal(REG7,  20, -50, 100, false);
+    SetVal(REG8,  25, -50, 100, false);
+    SetVal(REG9,  30, -50, 100, false);
+    SetVal(REG10, 35, -50, 100, false);
+    SetVal(REG11, 40, -50, 100, false);
+    SetVal(REG12, 45, -50, 100, false);
+    SetVal(REG13, 50, -50, 100, false);
+    SetVal(REG14, 55, -50, 100, false);
+
+    Recalculate();
+
+    // History limit - prophylactic, avoid giving opponent chances
+    hist_perc = 100;
+    hist_limit = 15000;
 }
 
 void cParam::InitTables() {

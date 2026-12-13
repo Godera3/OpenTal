@@ -45,6 +45,7 @@ int cEngine::QuiesceChecks(POS *p, int ply, int alpha, int beta, int *pv) {
     // DETERMINE FLOOR VALUE
 
     best = Evaluate(p, &e);
+    int original_alpha = alpha;  // Track original alpha for EXACT flag decision
     if (best >= beta) return best;
     if (best > alpha) alpha = best;
 
@@ -107,8 +108,11 @@ int cEngine::QuiesceChecks(POS *p, int ply, int alpha, int beta, int *pv) {
         return p->InCheck() ? -MATE + ply : 0;
 
     // SAVE RESULT IN THE TRANSPOSITION TABLE
+    // Only store EXACT if a move actually improved the score above original alpha.
+    // Otherwise it's an upper bound (UPPER).
 
-    if (*pv) Trans.Store(p->mHashKey, *pv, best, EXACT, 0, ply);
+    int tt_flag = (best > original_alpha) ? EXACT : UPPER;
+    if (*pv) Trans.Store(p->mHashKey, *pv, best, tt_flag, 0, ply);
     else     Trans.Store(p->mHashKey,   0, best, UPPER, 0, ply);
 
     return best;
@@ -250,8 +254,10 @@ int cEngine::Quiesce(POS *p, int ply, int alpha, int beta, int *pv) {
         if (p->mCnt[op][N] + p->mCnt[op][B] + p->mCnt[op][R] + p->mCnt[op][Q] > 1) {
 
             // 1. Prune captures that are unlikely to raise alpha even if opponent does not recapture
-
-            if (floor + tp_value[p->TpOnSq(Tsq(move))] + 150 < alpha_floor) continue;
+            // Account for promotion gain: promotion to queen adds ~850 cp over pawn value
+            int capture_gain = tp_value[p->TpOnSq(Tsq(move))];
+            if (IsProm(move)) capture_gain += tp_value[Q] - tp_value[P]; // promotion bonus
+            if (floor + capture_gain + 150 < alpha_floor) continue;
 
             // 2. Prune captures that probably lose material
 

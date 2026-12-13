@@ -66,7 +66,7 @@ bool sInternalBook::LineToInternal(const char *ptr, int excludedColor) {
     p->SetPosition(START_POS);
 
     for (;;) {
-        ptr = ParseToken(ptr, token);
+        ptr = ParseToken(ptr, token, 512);
 
         if (*token == '\0') break;
 
