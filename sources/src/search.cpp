@@ -110,6 +110,34 @@ void cEngine::Think(POS *p) {
 	Iterate(curr, mPvEng);
 }
 
+// Pick a line the way a person would: the best line is the favorite, but
+// close alternatives get played too. Rarely, the window widens for a real
+// mistake - never an absurd one.
+static int HumanLineChoice(int *val, int bestPv, int bestScore) {
+
+	int window = Par.human_window;
+	if (my_random(100) < 6) window *= 3;
+
+	int cand[MAX_PV + 1], weight[MAX_PV + 1], n = 0, total = 0;
+	for (int i = 1; i <= Glob.multiPv; i++) {
+		int delta = bestScore - val[i];
+		if (delta < 0) delta = 0;
+		if (delta > window) continue;
+		cand[n] = i;
+		weight[n] = (window + 1 - delta) * 2;
+		if (i == bestPv) weight[n] += 60;
+		total += weight[n];
+		n++;
+	}
+	if (n == 0) return bestPv;
+	int r = my_random(total);
+	for (int i = 0; i < n; i++) {
+		r -= weight[i];
+		if (r < 0) return cand[i];
+	}
+	return cand[0];
+}
+
 void cEngine::MultiPv(POS * p, int * pv) {
 
 	int val[MAX_PV + 1];
@@ -148,7 +176,18 @@ void cEngine::MultiPv(POS * p, int * pv) {
 	}
 
 	if (bestPv == 0) ExtractMove(line[1].pv);
-	else ExtractMove(line[bestPv].pv);
+	else {
+		if (Par.style_id == STYLE_HUMAN && !Glob.abort_search) {
+			bestPv = HumanLineChoice(val, bestPv, bestScore);
+			// Mood: a big swing changes the next move's accuracy. Blunders
+			// make the Human careful, windfalls make it relax.
+			int swing = bestScore - Par.human_last_score;
+			if (swing < -120) Par.human_window = Max(15, Par.human_window * 3 / 5);
+			else if (swing > 120) Par.human_window = Min(80, Par.human_window * 5 / 4);
+			Par.human_last_score = bestScore;
+		}
+		ExtractMove(line[bestPv].pv);
+	}
 
 }
 

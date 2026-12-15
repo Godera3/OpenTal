@@ -524,11 +524,19 @@ const char* const paramNames[N_OF_VAL] = {
 };
 
 
-enum eStyle { STYLE_TAL, STYLE_MORPHY, STYLE_CAPABLANCA, STYLE_FISCHER, STYLE_PETROSIAN, STYLE_NIMZOWITSCH };
+enum eStyle { STYLE_TAL, STYLE_MORPHY, STYLE_CAPABLANCA, STYLE_FISCHER, STYLE_PETROSIAN, STYLE_NIMZOWITSCH, STYLE_HUMAN };
 
 class cParam {
   public:
     int style_id = STYLE_TAL; // last applied personality - selects the opening book
+    // Human personality state. These must survive Par.SetStyle() being
+    // re-sent before every search, so they are NOT reset by InitHumanStyle.
+    int human_window = 40;      // plausibility window (cp) for move sampling
+    int human_att_pct = 100;    // per-game form: own-attack scale
+    int human_opp_att_pct = 100;// per-game form: opponent-attack scale
+    int human_shield_delta = 0; // per-game form: king-shield adjustment
+    int human_blur = 12;        // per-game eval noise amplitude
+    int human_last_score = 0;   // previous search score, drives mood swings
     int values[N_OF_VAL]; // evaluation parameters
     int max_val[N_OF_VAL];
     int min_val[N_OF_VAL];
@@ -589,6 +597,7 @@ class cParam {
     NOINLINE void InitFischerStyle();
     NOINLINE void InitPetrosianStyle();
     NOINLINE void InitNimzowitschStyle();
+    NOINLINE void InitHumanStyle();
     NOINLINE void InitAsymmetric(POS *p);
     NOINLINE void PrintValues();
     void Recalculate();

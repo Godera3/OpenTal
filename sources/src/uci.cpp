@@ -55,6 +55,8 @@ const char *ParseToken(const char *string, char *token, int max_len) {
     return string;
 }
 
+static void HumanNewGame();
+
 void UciLoop() {
 
     char command[4096], token[80]; const char *ptr;
@@ -83,6 +85,7 @@ void UciLoop() {
             p->SetPosition(START_POS);
             srand((unsigned int)GetMS());
             Glob.game_key = p->Random64() ^ (U64) GetMS(); // so that the weakest personalities do not repeat the same game
+            if (Par.style_id == STYLE_HUMAN) HumanNewGame();
         } else if (strcmp(token, "isready") == 0)    {
             printf("readyok\n");
         } else if (strcmp(token, "setoption") == 0)  {
@@ -218,6 +221,39 @@ void cEngine::SetMoveTime(int base, int inc, int movestogo) {
     }
 }
 
+// The Human gets a fresh identity every game: a form, an accuracy window,
+// a noise level, and a different player's opening repertoire - so nobody
+// can pattern-match consistency across games.
+static void HumanNewGame() {
+    static const char *repertoire[] = {
+        "ph-tal2.bin", "fischer.bin", "morphy.bin",
+        "capablanca.bin", "petrosian.bin", "nimzowitsch.bin"
+    };
+    switch (my_random(3)) {
+        case 0: // solid day
+            Par.human_att_pct = 75;
+            Par.human_opp_att_pct = 120;
+            Par.human_shield_delta = 30;
+            break;
+        case 2: // sharp day
+            Par.human_att_pct = 130;
+            Par.human_opp_att_pct = 90;
+            Par.human_shield_delta = -20;
+            break;
+        default: // balanced day
+            Par.human_att_pct = 100;
+            Par.human_opp_att_pct = 100;
+            Par.human_shield_delta = 0;
+            break;
+    }
+    Par.human_window = 25 + my_random(35);
+    Par.human_blur = 8 + my_random(12);
+    Par.human_last_score = 0;
+    MainBook.SetBookName(repertoire[my_random(6)]);
+    // Re-apply the base weights with the new form multipliers.
+    Par.InitHumanStyle();
+}
+
 void ParseGo(POS *p, const char *ptr) {
 
     char token[80];
@@ -337,6 +373,20 @@ void ParseGo(POS *p, const char *ptr) {
             return;
         }
     }
+
+    // The Human has a human clock: quick on easy positions, long thinks
+    // on hard ones, and never the same twice.
+    if (Par.style_id == STYLE_HUMAN && cEngine::msMoveTime >= 0) {
+        int pct = 50 + my_random(100);           // 0.5x - 1.5x
+        if (my_random(100) < 10) pct += 150;     // occasional long think
+        int64_t t = cEngine::msMoveTime * pct / 100;
+        if (t < 50) t = 50;                      // never instant-flag
+        cEngine::msMoveTime = t;
+    }
+
+    // The Human always considers a few candidate lines - that is what lets
+    // it choose a human-plausible move instead of the machine's top one.
+    if (Par.style_id == STYLE_HUMAN && Glob.multiPv < 3) Glob.multiPv = 3;
 
     if (Glob.multiPv > 1) {
 

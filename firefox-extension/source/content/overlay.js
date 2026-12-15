@@ -189,6 +189,7 @@
             <option value="fischer">Bobby Fischer — 1.e4 and the sharpest main lines, calculates concretely, fights to the last pawn</option>
             <option value="petrosian">Tigran Petrosian — kills your counterplay before it starts, defends coldly, strikes only when safe</option>
             <option value="nimzowitsch">Aaron Nimzowitsch — hypermodern: blockades your pawns, controls the center from afar, attacks only once you are tied up</option>
+            <option value="human">The Human — club-night intuition: small mistakes, mood swings, human clock, a new repertoire every game</option>
           </select>
         </div>
 

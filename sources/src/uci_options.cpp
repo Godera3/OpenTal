@@ -44,7 +44,7 @@ void PrintUciOptions() {
 
     printf("option name TimeBuffer type spin default %d min 0 max 1000\n", Glob.time_buffer);
 
-    printf("option name Style type combo default tal var tal var morphy var capablanca var fischer var petrosian\n");
+    printf("option name Style type combo default tal var tal var morphy var capablanca var fischer var petrosian var nimzowitsch var human\n");
 
     printf("option name TalMode type check default true\n");  // Pure Tal Mode always on
     printf("option name TalRandom type check default false\n");
@@ -192,11 +192,12 @@ void ParseSetoption(const char *ptr) {
             case STYLE_FISCHER:    style_book = "fischer.bin"; break;
             case STYLE_PETROSIAN:  style_book = "petrosian.bin"; break;
             case STYLE_NIMZOWITSCH: style_book = "nimzowitsch.bin"; break;
+            case STYLE_HUMAN:      style_book = NULL; break; // sampled per game at ucinewgame
             default:               break;
         }
         // The host re-sends Style before every search - reopening the book
         // each time would waste a file read per analysis.
-        if (strcmp(MainBook.bookName, style_book) != 0)
+        if (style_book && strcmp(MainBook.bookName, style_book) != 0)
             MainBook.SetBookName(style_book);
         printf("info string Style set to %s\n", value);
     }
