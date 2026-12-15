@@ -326,7 +326,9 @@ void ParseGo(POS *p, const char *ptr) {
 		int pvb = 0;
 
         if (Par.book_depth >= Glob.moves_from_start) {
-			if (!pvb) pvb = InternalBook.MoveFromInternal(p, Par.verbose_book);
+			// The annotated internal book is Tal's games only - other
+			// personalities must not open like him.
+			if (Par.style_id == STYLE_TAL && !pvb) pvb = InternalBook.MoveFromInternal(p, Par.verbose_book);
             if (!pvb) pvb = MainBook.GetPolyglotMove(p, Par.verbose_book);
         }
 

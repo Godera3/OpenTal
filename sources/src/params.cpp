@@ -1157,14 +1157,19 @@ void cParam::SetStyle(const char *style) {
     if (!style) return;
     if (strcmp(style, "tal") == 0) {
         InitTalStyle();
+        style_id = STYLE_TAL;
     } else if (strcmp(style, "morphy") == 0) {
         InitMorphyStyle();
+        style_id = STYLE_MORPHY;
     } else if (strcmp(style, "capablanca") == 0) {
         InitCapablancaStyle();
+        style_id = STYLE_CAPABLANCA;
     } else if (strcmp(style, "fischer") == 0) {
         InitFischerStyle();
+        style_id = STYLE_FISCHER;
     } else if (strcmp(style, "petrosian") == 0) {
         InitPetrosianStyle();
+        style_id = STYLE_PETROSIAN;
     }
 }
 

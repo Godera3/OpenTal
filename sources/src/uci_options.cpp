@@ -182,6 +182,21 @@ void ParseSetoption(const char *ptr) {
         Trans.Clear();
         Glob.ClearData();
         Glob.should_clear = false;
+        // Each personality plays its own opening repertoire. Tal also keeps
+        // his annotated internal book; the others use their polyglot book
+        // only (see the book probe in uci.cpp).
+        const char *style_book = "ph-tal2.bin";
+        switch (Par.style_id) {
+            case STYLE_MORPHY:     style_book = "morphy.bin"; break;
+            case STYLE_CAPABLANCA: style_book = "capablanca.bin"; break;
+            case STYLE_FISCHER:    style_book = "fischer.bin"; break;
+            case STYLE_PETROSIAN:  style_book = "petrosian.bin"; break;
+            default:               break;
+        }
+        // The host re-sends Style before every search - reopening the book
+        // each time would waste a file read per analysis.
+        if (strcmp(MainBook.bookName, style_book) != 0)
+            MainBook.SetBookName(style_book);
         printf("info string Style set to %s\n", value);
     }
 }

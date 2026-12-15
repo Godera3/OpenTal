@@ -524,8 +524,11 @@ const char* const paramNames[N_OF_VAL] = {
 };
 
 
+enum eStyle { STYLE_TAL, STYLE_MORPHY, STYLE_CAPABLANCA, STYLE_FISCHER, STYLE_PETROSIAN };
+
 class cParam {
   public:
+    int style_id = STYLE_TAL; // last applied personality - selects the opening book
     int values[N_OF_VAL]; // evaluation parameters
     int max_val[N_OF_VAL];
     int min_val[N_OF_VAL];
