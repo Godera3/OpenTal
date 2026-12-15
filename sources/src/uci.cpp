@@ -449,7 +449,7 @@ void cEngine::Bench(int depth) {
     int64_t end_time = GetMS() - msStartTime;
     unsigned int nps = (unsigned int)((Glob.nodes * 1000) / (end_time + 1));
 
-    printf("%" PRIu64 " nodes searched in %d, speed %u nps (Score: %.3f)\n", (U64)Glob.nodes, end_time, nps, (float)nps / 430914.0);
+    printf("%" PRIu64 " nodes searched in %" PRId64 ", speed %u nps (Score: %.3f)\n", (U64)Glob.nodes, (int64_t)end_time, nps, (float)nps / 430914.0);
 }
 
 void POS::PrintBoard() const {

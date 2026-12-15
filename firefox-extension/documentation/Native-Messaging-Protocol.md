@@ -1,7 +1,8 @@
 # Native messaging protocol
 
-Firefox calls the host with one argument: the extension ID. Messages on
-stdin/stdout are JSON objects prefixed with a 4-byte little-endian length.
+Firefox starts the host with platform-specific native-messaging arguments,
+which this host ignores. Messages on stdin/stdout are JSON objects prefixed
+with a 4-byte little-endian length.
 
 Extension to host:
 
@@ -21,7 +22,8 @@ Host to extension:
 | `pong` | `engine` | response to `ping` |
 | `analysis` | `id`, `bestmove`, `score`, `mate`, `lines`, `depth` | search result |
 | `configured` | `engine`, `options`, `movetime`, `depth`, `searchMode` | settings applied |
-| `error` | `id?`, `message` | bad request or engine failure |
+| `error` | `id`, `message` | error for a specific request |
+| `fatal` | `message` | native host could not start the engine; reconnect after fixing it |
 
 `fen` is a full UCI FEN string or `startpos`. `moves` is an array of UCI moves
 played from that FEN. `searchMode` is `time` or `depth`. In `time` mode the
@@ -38,10 +40,14 @@ when present, otherwise `null`. `lines` is an array of up to three objects
 `{ "move": "e2e4", "pv": ["e2e4", "e7e5"], "score": 35, "mate": null }`.
 
 The host keeps one OpenTal process alive. A new `analyse` or `configure`
-supersedes any search in flight: the host sends UCI `stop`, drops stale
-replies and applies the newest request. `ucinewgame` separates positions so
-results are not contaminated by the previous hash.
+supersedes any search in flight: the host sends UCI `stop`, returns an `error`
+with message `superseded` for the cancelled request ID, and applies the newest
+request. `ucinewgame` separates positions so results are not contaminated by
+the previous hash. Idle stop requests return immediately on both Linux and
+macOS instead of adding a fixed delay to every analysis.
 
 Validation matters here: a malformed FEN or a newline in a move would be
 injected straight into the engine's stdin. The host rejects control
-characters and caps the move list length.
+characters, validates FEN fields (4–6, padded to UCI form) and UCI move syntax, caps the move
+list length, and keeps generated position commands below the engine's input
+buffer size.

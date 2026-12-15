@@ -39,10 +39,10 @@ void PrintVersion() {
     printf("id name OpenTal 2.0 - Tal Style Edition"
 
 #ifdef DEBUG
-#if !(defined(_WIN64) || defined(__x86_64__))
-            " 32-bit"
-#else
+#if INTPTR_MAX == INT64_MAX
             " 64-bit"
+#else
+            " 32-bit"
 #endif
 
 #if   defined(__clang__)
