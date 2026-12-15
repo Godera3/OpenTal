@@ -83,7 +83,7 @@ function sanitizeSettings(input) {
   };
   const bool = (value, fallback) => typeof value === 'boolean' ? value : fallback;
   const mode = source.searchMode === 'depth' ? 'depth' : 'time';
-  const validStyles = ['tal', 'morphy', 'capablanca', 'fischer', 'petrosian'];
+  const validStyles = ['tal', 'morphy', 'capablanca', 'fischer', 'petrosian', 'nimzowitsch'];
   return {
     searchMode: mode,
     movetime: clamp(source.movetime, 50, 10000, DEFAULT_SETTINGS.movetime),
