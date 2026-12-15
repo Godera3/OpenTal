@@ -70,7 +70,17 @@ bool sInternalBook::LineToInternal(const char *ptr, int excludedColor) {
 
         if (*token == '\0') break;
 
-        move = p->StrToMove(token);
+        // Strip annotation suffixes before parsing. StrToMove reads the 5th
+        // char of a pawn move as a promotion piece, so "g2g3?" fails there
+        // and the whole record is lost. The original token still drives the
+        // freq modifiers below.
+        char clean[512];
+        strncpy(clean, token, sizeof(clean) - 1);
+        clean[sizeof(clean) - 1] = '\0';
+        char *suffix = strpbrk(clean, "?!");
+        if (suffix) *suffix = '\0';
+
+        move = p->StrToMove(clean);
 
         if (p->Legal(move)) {
             // apply move frequency modifiers
