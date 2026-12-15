@@ -122,7 +122,7 @@
       </svg>
       <div class="topbar">
         <div class="left">
-          <div class="badge" id="badge">TAL …</div>
+          <div class="badge" id="badge">…</div>
           <div class="lines hidden" id="lines"></div>
         </div>
         <button class="gear" id="gear" title="OpenTal settings">⚙</button>
@@ -705,7 +705,7 @@
       const badge = $('badge');
       if (!candidates.length || !/^([a-h][1-8])([a-h][1-8])/.test(candidates[0].move || best)) {
         const shown = best ? best : '(empty)';
-        if (badge) badge.textContent = 'TAL — NO MOVE [' + shown + ']';
+        if (badge) badge.textContent = 'NO MOVE [' + shown + ']';
         place();
         schedulePlace();
         return;
@@ -729,7 +729,7 @@
       }
       const sideName = lastTurn === 'w' ? 'White' : (lastTurn === 'b' ? 'Black' : '');
       const mine = (lastPlayer === 'w' || lastPlayer === 'b') && lastPlayer === lastTurn ? ' (you)' : '';
-      if (badge) badge.textContent = 'TAL ' + top.move + ' · ' + label + (sideName ? ' · ' + sideName + ' to move' + mine : '');
+      if (badge) badge.textContent = top.move + ' · ' + label + (sideName ? ' · ' + sideName + ' to move' + mine : '');
 
       if (candidates.length > 1 && lineBox) {
         candidates.forEach((line, index) => {
@@ -748,7 +748,7 @@
       setTimeout(place, 120);
     } catch (e) {
       console.log('[OpenTal] draw error', e);
-      try { if ($('badge')) $('badge').textContent = 'TAL — draw error'; } catch (e2) {}
+      try { if ($('badge')) $('badge').textContent = 'Draw error'; } catch (e2) {}
     }
   }
 
@@ -785,7 +785,7 @@
     // be searched again with the new settings.
     if (!force && inFlightFen === state.fen) return false;
     inFlightFen = state.fen;
-    $('badge').textContent = 'TAL …';
+    $('badge').textContent = '…';
     armResponseTimeout(state);
     browser.runtime.sendMessage({
       type: 'analyse',
@@ -801,7 +801,7 @@
     }).catch((error) => {
       inFlightFen = null;
       clearResponseTimeout();
-      $('badge').textContent = 'TAL — bridge unavailable';
+      $('badge').textContent = 'Bridge unavailable';
       console.log('[OpenTal] send failed', error);
       scheduleRetry(1500);
     });
@@ -839,7 +839,7 @@
       clearResponseTimeout();
       ensureHost();
       clear();
-      $('badge').textContent = 'TAL — ' + (msg.message || 'error').slice(0, 48);
+      $('badge').textContent = (msg.message || 'error').slice(0, 48);
       setStatus(panelOpen ? ('Retrying… ' + (msg.message || 'error')) : $('status').textContent);
       scheduleRetry(1500);
     }
