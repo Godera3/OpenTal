@@ -31,6 +31,14 @@ OpenTal is a UCI-compatible chess engine that plays in the style of Mikhail Tal,
 - `Threads`: 1-8 (default 1)
 - `Hash`: 16-4096 MB (default 128)
 
+## Supported platforms
+
+The OpenTal engine, Firefox extension, and native messaging host support **Linux
+and macOS**. macOS builds work on Apple Silicon and Intel; the native-host
+installer selects the correct Firefox manifest and per-user runtime locations
+on each platform. Analysis lifecycle and search-cancellation fixes, including
+removal of idle-stop search delays, are shared by both platforms.
+
 ## Compilation (Linux)
 
 ```bash
@@ -39,6 +47,22 @@ make clean && make
 ```
 
 The compiled engine will be `opental` in the project root.
+
+## Compilation (macOS)
+
+macOS is supported on both Apple Silicon and Intel with the Xcode command line tools
+(`g++`/`clang++` and `make`; no admin access or extra packages are required by the engine):
+
+```bash
+cd /path/to/OpenTal
+make clean && make
+./opental
+```
+
+For a portable Apple Silicon build, use `make PORTABLE=1`; the Makefile avoids x86-only
+`-march` flags on `arm64`. After rebuilding, re-run
+`python3 firefox-extension/native-host/install-native-host.py --install` so Firefox
+uses the new binary instead of the previously installed copy.
 
 ## Playing Style
 

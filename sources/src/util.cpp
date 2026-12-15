@@ -16,7 +16,9 @@ If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #if defined(_WIN32) || defined(_WIN64)
     #include <windows.h>
@@ -25,6 +27,9 @@ If not, see <http://www.gnu.org/licenses/>.
     #include <sys/time.h>
     #ifndef ANDROID
         #include <wordexp.h>
+    #endif
+    #if defined(__APPLE__)
+        #include <mach-o/dyld.h>
     #endif
 #endif
 
@@ -279,15 +284,46 @@ constexpr bool relative = _BOOKSPATH[0] != '/' || _PERSONALITIESPATH[0] != '/';
 bool ChDir(const char *new_path) {
     if (relative) {
         char exe_path[1024];
+        bool exe_dir_ready = false;
 
-        #if defined (__APPLE__)
-            #error something should be done here, look for _NSGetExecutablePath(path, &size)
-        #endif
         // getting the current executable location ...
-        readlink("/proc/self/exe", exe_path, sizeof(exe_path)); *(strrchr(exe_path, '/') + 1) = '\0';
-
-        printf_debug("go to '%s'\n", exe_path);
-        chdir(exe_path); // go to the exe location, it's for relative paths
+#if defined(__APPLE__)
+        uint32_t size = sizeof(exe_path);
+        char *path = exe_path;
+        std::vector<char> dynamic_path;
+        int result = _NSGetExecutablePath(path, &size);
+        if (result == -1) {
+            dynamic_path.resize(size);
+            path = dynamic_path.data();
+            result = _NSGetExecutablePath(path, &size);
+        }
+        std::vector<char> resolved_path(4096);
+        if (result == 0 && realpath(path, resolved_path.data()) != NULL) {
+            char *slash = strrchr(resolved_path.data(), '/');
+            if (slash != NULL) {
+                *(slash + 1) = '\0';
+                printf_debug("go to '%s'\n", resolved_path.data());
+                exe_dir_ready = chdir(resolved_path.data()) == 0; // go to the exe location, it's for relative paths
+                if (!exe_dir_ready)
+                    printf_debug("cannot chdir to '%s'\n", resolved_path.data());
+            }
+        }
+#else
+        ssize_t length = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+        if (length > 0) {
+            exe_path[length] = '\0';
+            char *slash = strrchr(exe_path, '/');
+            if (slash != NULL) {
+                *(slash + 1) = '\0';
+                printf_debug("go to '%s'\n", exe_path);
+                exe_dir_ready = chdir(exe_path) == 0; // go to the exe location, it's for relative paths
+            }
+        }
+#endif
+        if (!exe_dir_ready) {
+            printf_debug("cannot locate executable directory for '%s'\n", new_path);
+            return false;
+        }
     }
     printf_debug("go to '%s'\n", new_path);
     return chdir(new_path) == 0;
