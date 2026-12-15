@@ -20,6 +20,7 @@ PLAYERS = {
     "morphy": "morphy, paul",
     "capablanca": "capablanca",
     "petrosian": "petrosian",
+    "nimzowitsch": "nimzowitsch, aaron",
 }
 MAX_GAMES = 150
 MAX_PLIES = 40

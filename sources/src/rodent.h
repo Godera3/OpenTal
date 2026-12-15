@@ -524,7 +524,7 @@ const char* const paramNames[N_OF_VAL] = {
 };
 
 
-enum eStyle { STYLE_TAL, STYLE_MORPHY, STYLE_CAPABLANCA, STYLE_FISCHER, STYLE_PETROSIAN };
+enum eStyle { STYLE_TAL, STYLE_MORPHY, STYLE_CAPABLANCA, STYLE_FISCHER, STYLE_PETROSIAN, STYLE_NIMZOWITSCH };
 
 class cParam {
   public:
@@ -588,6 +588,7 @@ class cParam {
     NOINLINE void InitCapablancaStyle();
     NOINLINE void InitFischerStyle();
     NOINLINE void InitPetrosianStyle();
+    NOINLINE void InitNimzowitschStyle();
     NOINLINE void InitAsymmetric(POS *p);
     NOINLINE void PrintValues();
     void Recalculate();

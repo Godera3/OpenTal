@@ -191,6 +191,7 @@ void ParseSetoption(const char *ptr) {
             case STYLE_CAPABLANCA: style_book = "capablanca.bin"; break;
             case STYLE_FISCHER:    style_book = "fischer.bin"; break;
             case STYLE_PETROSIAN:  style_book = "petrosian.bin"; break;
+            case STYLE_NIMZOWITSCH: style_book = "nimzowitsch.bin"; break;
             default:               break;
         }
         // The host re-sends Style before every search - reopening the book

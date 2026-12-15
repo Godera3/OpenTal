@@ -183,11 +183,12 @@
         <div class="row">
           <div class="row-head"><span class="label">Style</span></div>
           <select id="style" style="width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,209,102,0.18); background: rgba(255,255,255,0.03); color: #ffd166; font: 600 12px/1 system-ui, sans-serif; cursor: pointer;">
-            <option value="tal">Mikhail Tal — Sacrificial attacks, wild complications</option>
-            <option value="morphy">Paul Morphy — Open games, rapid development, bishop sacrifices</option>
-            <option value="capablanca">José Raúl Capablanca — Endgame mastery, simple plans, prophylaxis</option>
-            <option value="fischer">Bobby Fischer — 1.e4 specialist, concrete calculation, fighting spirit</option>
-            <option value="petrosian">Tigran Petrosian — Prophylaxis, iron defense, positional restraint</option>
+            <option value="tal">Mikhail Tal — gives up material for the attack, picks the wildest line, never plays safe</option>
+            <option value="morphy">Paul Morphy — gambits and open centers, develops at full speed, attacks with every piece</option>
+            <option value="capablanca">José Raúl Capablanca — avoids chaos, trades down, wins quiet endgames from tiny edges</option>
+            <option value="fischer">Bobby Fischer — 1.e4 and the sharpest main lines, calculates concretely, fights to the last pawn</option>
+            <option value="petrosian">Tigran Petrosian — kills your counterplay before it starts, defends coldly, strikes only when safe</option>
+            <option value="nimzowitsch">Aaron Nimzowitsch — hypermodern: blockades your pawns, controls the center from afar, attacks only once you are tied up</option>
           </select>
         </div>
 

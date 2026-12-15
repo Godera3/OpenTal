@@ -23,6 +23,7 @@ PLAYERS = {
     "morphy": "morphy, paul",
     "capablanca": "capablanca",
     "petrosian": "petrosian",
+    "nimzowitsch": "nimzowitsch, aaron",
 }
 MAX_PLIES = 40  # 20 moves per side - opening repertoire, not endgame tablebase
 PROMO = {chess.KNIGHT: 1, chess.BISHOP: 2, chess.ROOK: 3, chess.QUEEN: 4}

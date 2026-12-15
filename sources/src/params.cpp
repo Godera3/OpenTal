@@ -1170,6 +1170,9 @@ void cParam::SetStyle(const char *style) {
     } else if (strcmp(style, "petrosian") == 0) {
         InitPetrosianStyle();
         style_id = STYLE_PETROSIAN;
+    } else if (strcmp(style, "nimzowitsch") == 0) {
+        InitNimzowitschStyle();
+        style_id = STYLE_NIMZOWITSCH;
     }
 }
 
@@ -2467,4 +2470,170 @@ void cParam::PrintValues() {
         }
     }
     printf("\n\n");
+}
+void cParam::InitNimzowitschStyle() {
+    // Hypermodern "My System": blockade, overprotection, restraint.
+    // Control the center with pieces from a distance, block enemy pawns
+    // with knights, and only attack once the opponent is tied up.
+    DefaultWeights();
+
+    nps_limit = 0;
+    fl_weakening = false;
+    elo = 2800;
+    eval_blur = 0;
+
+    // Opening book - Nimzowitsch's games (Nimzo/Queen's Indian, Reti)
+    book_depth = 200;
+    book_filter = 30;
+    tal_random = false;
+    time_percentage = 100;
+
+    // Material - bishop pair and knight blockaders matter most
+    SetVal(B_PAIR,  40, -100, 100, false);  // fianchetto bishops are his army
+    SetVal(N_PAIR,  25, -50, 50, false);    // knights are the ideal blockaders
+    SetVal(R_PAIR,   5, -50, 50, false);
+    SetVal(ELEPH,    5, -50, 50, false);
+    SetVal(A_EXC,   20, -50, 50, false);
+    SetVal(A_MIN,   30, 0, 100, false);
+    SetVal(A_MAJ,   35, 0, 100, false);
+    SetVal(A_TWO,   25, 0, 100, false);
+    SetVal(A_ALL,   40, 0, 100, false);
+
+    // King attack values - LOW, restraint before assault
+    values[N_ATT1] = 4;
+    values[N_ATT2] = 2;
+    values[B_ATT1] = 5;
+    values[B_ATT2] = 2;
+    values[R_ATT1] = 7;
+    values[R_ATT2] = 3;
+    values[Q_ATT1] = 10;
+    values[Q_ATT2] = 4;
+    values[N_CHK] = 2;
+    values[B_CHK] = 3;
+    values[R_CHK] = 5;
+    values[Q_CHK] = 6;
+    values[R_CONTACT] = 15;
+    values[Q_CONTACT] = 22;
+
+    // King tropism - pieces stay home and blockade, not hunt the king
+    values[NTR_MG] = 2;
+    values[NTR_EG] = 2;
+    values[BTR_MG] = 2;
+    values[BTR_EG] = 2;
+    values[RTR_MG] = 1;
+    values[RTR_EG] = 1;
+    values[QTR_MG] = 1;
+    values[QTR_EG] = 2;
+
+    // Varia
+    SetVal(W_MATERIAL, 50,  0, 200, false);
+    SetVal(W_PST, 100, 0, 200, false);
+    pst_style = 0;
+    mob_style = 0;
+    draw_score = 0;
+    shut_up = false;
+
+    // Attack and mobility - low own attack, strong opponent restriction
+    SetVal(W_OWN_ATT, 180, 0, 500, false);
+    SetVal(W_OPP_ATT, 250, 0, 500, false);
+    SetVal(W_OWN_MOB, 150, 0, 500, false);
+    SetVal(W_OPP_MOB, 220, 0, 500, false);  // cramp the opponent's pieces
+
+    // Positional weights - the My System core
+    SetVal(W_THREATS, 150, 0, 500, false);
+    SetVal(W_TROPISM, 50, -500, 500, false);
+    SetVal(W_PASSERS, 130, 0, 500, false);  // blockading passed pawns
+    SetVal(W_MASS, 100, 0, 500, false);
+    SetVal(W_CHAINS, 150, 0, 500, false);   // pawn chains: attack the base
+    SetVal(W_OUTPOSTS, 150, 0, 500, false); // blockading outposts (Nd6/Ne5)
+    SetVal(W_LINES, 90, 0, 500, false);
+    SetVal(W_STRUCT, 150, 0, 500, false);
+    SetVal(W_SHIELD, 110, 0, 500, false);
+    SetVal(W_STORM, 60, 0, 500, false);
+    SetVal(W_CENTER, 140, 0, 500, false);   // center controlled by pieces
+
+    // Initiative - patient, not Tal
+    SetVal(W_INITIATIVE, 150, 0, 500, false);
+    SetVal(W_FOREST, 60, 0, 500, false);
+    SetVal(W_HUNT, 40, 0, 500, false);
+
+    // Pawn structure - the bind is the whole point
+    values[DB_MID] = -12;
+    values[DB_END] = -25;
+    values[ISO_MG] = -10;
+    values[ISO_EG] = -20;
+    values[ISO_OF] = -10;
+    values[BK_MID] = -8;
+    values[BK_END] = -8;
+    values[BK_OPE] = -10;
+    values[P_BIND] = 20;      // loves a bind
+    values[P_BADBIND] = 20;
+    values[P_ISL] = 6;
+    values[P_THR] = 6;
+
+    // Pawn chains - strong chains, overprotected
+    SetVal(P_BIGCHAIN, 40, 0, 50, false);
+    SetVal(P_SMALLCHAIN, 30, 0, 50, false);
+    SetVal(P_CS1, 15, 0, 50, false);
+    SetVal(P_CS2, 10, 0, 50, false);
+    SetVal(P_CSFAIL, 30, 0, 50, false);
+
+    // Passed pawns - steady, blockade-aware
+    SetVal(PMG2,   1, 0, 300, false);
+    SetVal(PMG3,   1, 0, 300, false);
+    SetVal(PMG4,   5, 0, 300, false);
+    SetVal(PMG5,  15, 0, 300, false);
+    SetVal(PMG6,  30, 0, 300, false);
+    SetVal(PMG7,  60, 0, 300, false);
+    SetVal(PEG2,   5, 0, 300, false);
+    SetVal(PEG3,  10, 0, 300, false);
+    SetVal(PEG4,  20, 0, 300, false);
+    SetVal(PEG5,  40, 0, 300, false);
+    SetVal(PEG6,  70, 0, 300, false);
+    SetVal(PEG7, 120, 0, 300, false);
+
+    // Knights - blockading is a feature, not a penalty
+    SetVal(N_TRAP, -200, -300, 0, false);
+    SetVal(N_BLOCK, -5, -50, 0, false);
+    SetVal(N_OWH, -8, -50, 0, false);
+    SetVal(N_REACH, 8, 0, 50, false);
+    SetVal(BN_SHIELD, 12, 0, 50, false);
+
+    // Bishops - fianchetto is the hypermodern signature
+    SetVal(B_FIANCH, 45, 0, 50, false);
+    SetVal(B_KING, 20, 0, 50, false);
+    SetVal(B_BADF, -25, -50, 0, false);
+    SetVal(B_TRAP_A2, -150, -300, 0, false);
+    SetVal(B_TRAP_A3, -50, -300, 0, false);
+    SetVal(B_BLOCK, -30, -100, 0, false);
+    SetVal(B_BF_MG, -10, -50, 0, false);
+    SetVal(B_BF_EG, -15, -50, 0, false);
+    SetVal(B_WING, 8, 0, 50, false);
+    SetVal(B_OWH, -6, -50, 0, false);
+    SetVal(B_REACH, 6, 0, 50, false);
+    SetVal(B_TOUCH, 6, 0, 50, false);
+    SetVal(B_OWN_P, -2, -50, 0, false);
+    SetVal(B_OPP_P, 2, -50, 50, false);
+    SetVal(B_RETURN, 6, 0, 50, false);
+
+    // Rooks - open files once restraint has done its work
+    SetVal(RSR_MG, 12, 0, 50, false);
+    SetVal(RSR_EG, 30, 0, 50, false);
+    SetVal(ROF_MG, 30, 0, 50, false);
+    SetVal(ROF_EG, 35, 0, 50, false);
+    SetVal(RGH_MG, 18, 0, 50, false);
+    SetVal(RGH_EG, 28, 0, 50, false);
+    SetVal(R_BLOCK_MG, -35, -100, 0, false);
+    SetVal(R_BLOCK_EG, -20, -100, 0, false);
+
+    // King - castle, but stay flexible
+    SetVal(K_NO_LUFT, -20, -50, 50, false);
+    SetVal(K_CASTLE, 30, 0, 50, false);
+
+    // Forwardness - restrained, pieces hold back and overprotect
+    SetVal(W_FWD, 90, -500, 500, false);
+    SetVal(N_FWD, 12, 0, 50, false);
+    SetVal(B_FWD, 12, 0, 50, false);
+    SetVal(R_FWD, 14, 0, 50, false);
+    SetVal(Q_FWD, 14, 0, 50, false);
 }
