@@ -5,16 +5,22 @@ asks the local OpenTal engine for analysis, and draws the best move and
 evaluation on the page. Bot games for offline training are collected separately
 from Chess.com's read-only PubAPI.
 
-Status: **first working increment** (2026-11-20). The native bridge and
-overlay code exist; the overlay needs to be loaded in Firefox and pointed at
-a Chess.com bot game for a live DOM check.
+Status: supported on **Linux and macOS** with the native-host installer and
+validation command below. The overlay includes configurable MultiPV lines and
+per-line arrow opacity, automatic reconnect/retry, and cancelled-request handling.
 
 ## Load it
 
-1. Register the native host: `python3 native-host/install-native-host.py --install`
-2. In Firefox, open `about:debugging#/runtime/this-firefox`, choose
+1. Build the engine in the repo root with `make clean && make`.
+2. Register the native host: `python3 native-host/install-native-host.py --install`
+   (on macOS this writes to `~/Library/Application Support/Mozilla/NativeMessagingHosts/`
+   and copies the runtime files to `~/Library/Application Support/OpenTal`;
+   on Linux it uses `~/.mozilla/native-messaging-hosts/` and
+   `~/.local/share/opental/`). Re-run `--install` after every engine rebuild.
+3. Verify the setup: `python3 native-host/install-native-host.py --check`
+4. In Firefox, open `about:debugging#/runtime/this-firefox`, choose
    **Load Temporary Add-on**, and select `source/manifest.json`.
-3. Open a Chess.com bot game or unrated puzzle. The Tal-gold arrow appears as
+5. Open a Chess.com bot game or unrated puzzle. The Tal-gold arrow appears as
    soon as the board is detected. The badge shows `book` for opening-book
    moves or a centipawn/mate score once the engine is searching.
 
@@ -72,8 +78,8 @@ board. Full policy quotes and analysis in `documentation/Lichess-Integration.md`
 
 ## Relationship to the engine
 
-The native host starts `../opental` with the working directory set to the
-OpenTal repository root: the engine resolves `books/ph-tal2.bin` relative to
+The native host starts the installed `opental` copy with the working directory
+set to its runtime directory: the engine resolves `books/ph-tal2.bin` relative to
 its cwd and prints a `go to ...` debug line at startup. UCI options exposed by
 the current binary: `Hash`, `Threads`, `MultiPV`, `Clear Hash`, `Ponder`,
 `UseBook`, `VerboseBook`, `MainBookFile`, `TimeBuffer`, `TalMode`, `TalRandom`.

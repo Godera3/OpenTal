@@ -22,9 +22,56 @@ let ready = false;
 let engineName = null;
 let nextId = 0;
 let settings = Object.assign({}, DEFAULT_SETTINGS);
+let reconnectTimer = null;
+let pingTimer = null;
+let lastPong = 0;
+let lastError = null;
 
 function report(message) {
   console.log('[OpenTal background]', message);
+}
+
+function deliverPendingError(message) {
+  for (const [id, request] of pending) {
+    pending.delete(id);
+    browser.tabs.sendMessage(request.tabId, {
+      type: 'error',
+      id,
+      message
+    }).catch(() => {});
+  }
+}
+
+function scheduleReconnect(delay) {
+  if (reconnectTimer) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+  }, delay || 3000);
+}
+
+function stopPing() {
+  if (pingTimer) clearInterval(pingTimer);
+  pingTimer = null;
+}
+
+function disconnectPort(message) {
+  const oldPort = port;
+  port = null;
+  ready = false;
+  engineName = null;
+  stopPing();
+  if (message) {
+    lastError = message;
+    deliverPendingError(message);
+  }
+  // Pending requests were failed above; do not replay their stale positions
+  // after reconnect. The overlay will retry against the current board state.
+  queue.length = 0;
+  if (oldPort) {
+    try { oldPort.disconnect(); } catch (error) { /* already gone */ }
+  }
+  scheduleReconnect(3000);
 }
 
 function sanitizeSettings(input) {
@@ -44,6 +91,9 @@ function sanitizeSettings(input) {
     hash: clamp(source.hash, 1, 4096, DEFAULT_SETTINGS.hash),
     threads: clamp(source.threads, 1, 8, DEFAULT_SETTINGS.threads),
     multiPv: clamp(source.multiPv, 1, 3, DEFAULT_SETTINGS.multiPv),
+    lineOpacity1: clamp(source.lineOpacity1, 0, 100, 100),
+    lineOpacity2: clamp(source.lineOpacity2, 0, 100, 80),
+    lineOpacity3: clamp(source.lineOpacity3, 0, 100, 80),
     useBook: bool(source.useBook, DEFAULT_SETTINGS.useBook),
     talMode: bool(source.talMode, DEFAULT_SETTINGS.talMode),
     talRandom: bool(source.talRandom, DEFAULT_SETTINGS.talRandom),
@@ -79,7 +129,13 @@ async function loadSettings() {
 }
 
 function sendConfigure() {
-  queue.push({
+  // Configuration changes the host search generation, cancelling every search
+  // queued before it. Coalesce duplicate configurations and put the newest one
+  // first so queued analyses always run with the latest settings.
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (queue[i].type === 'configure') queue.splice(i, 1);
+  }
+  queue.unshift({
     type: 'configure',
     searchMode: settings.searchMode,
     movetime: settings.movetime,
@@ -98,44 +154,78 @@ function deliver(msg) {
 }
 
 function flush() {
-  while (ready && queue.length) {
-    port.postMessage(queue.shift());
+  while (ready && queue.length && port) {
+    try {
+      port.postMessage(queue.shift());
+    } catch (error) {
+      report('native host write failed: ' + error);
+      disconnectPort('OpenTal native host write failed: ' + error);
+      return;
+    }
   }
 }
 
 function connect() {
+  if (port) return;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  let newPort;
   try {
-    port = browser.runtime.connectNative(HOST_NAME);
+    newPort = browser.runtime.connectNative(HOST_NAME);
   } catch (error) {
     report('native host unavailable: ' + error);
-    setTimeout(connect, 3000);
+    lastError = 'OpenTal native host unavailable: ' + error + '. From firefox-extension/, run python3 native-host/install-native-host.py --install then --check.';
+    scheduleReconnect(3000);
     return;
   }
+  port = newPort;
 
   port.onMessage.addListener((msg) => {
     if (msg.type === 'ready') {
       ready = true;
+      lastError = null;
+      lastPong = Date.now();
       engineName = msg.engine;
       report('connected to ' + engineName);
       sendConfigure();
       flush();
+      stopPing();
+      pingTimer = setInterval(() => {
+        if (!ready || !port) return;
+        if (Date.now() - lastPong > 15000) {
+          report('native host ping timeout');
+          disconnectPort('OpenTal native host stopped responding');
+          return;
+        }
+        try {
+          port.postMessage({ type: 'ping' });
+        } catch (error) {
+          disconnectPort('OpenTal native host write failed: ' + error);
+        }
+      }, 5000);
+    } else if (msg.type === 'fatal' || (msg.type === 'error' && msg.id == null)) {
+      report('native host fatal: ' + msg.message);
+      disconnectPort(msg.message || 'OpenTal native host failed to start');
     } else if (msg.type === 'analysis' || msg.type === 'error') {
       report('host -> tab ' + JSON.stringify(msg).slice(0, 300));
       deliver(msg);
     } else if (msg.type === 'configured') {
       report('settings applied');
     } else if (msg.type === 'pong') {
-      engineName = msg.engine;
+      lastPong = Date.now();
+      engineName = msg.engine || engineName;
     }
   });
 
   port.onDisconnect.addListener(() => {
-    ready = false;
-    port = null;
-    for (const id of pending.keys()) {
-      deliver({ type: 'error', id, message: 'OpenTal native host disconnected' });
-    }
-    setTimeout(connect, 3000);
+    if (port !== newPort) return;
+    const error = newPort.error ? String(newPort.error.message || newPort.error) : '';
+    disconnectPort(
+      error || 'OpenTal native host disconnected. From firefox-extension/, run python3 native-host/install-native-host.py --install then --check, then reload the add-on.'
+    );
   });
 }
 
@@ -143,20 +233,26 @@ function connect() {
 
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === 'analyse') {
+    if (!sender.tab) return Promise.resolve({ ok: false });
     const id = ++nextId;
     const tabId = sender.tab.id;
-    pending.set(id, { tabId, revision: msg.revision });
 
     // A new request supersedes the previous one for the same tab: the engine
-    // can only work on one position at a time, so anything still queued for
-    // this tab is now pointless. Drop it instead of letting the queue grow
-    // and starve the current search.
+    // can only work on one position at a time. Clear both queued and in-flight
+    // entries so a stale result can never be drawn over the new board.
+    // Superseding is normal operation (the user moved), so do NOT surface it
+    // as an error - just drop the stale request silently.
+    for (const [oldId, request] of pending) {
+      if (request.tabId === tabId) {
+        pending.delete(oldId);
+      }
+    }
     for (let i = queue.length - 1; i >= 0; i--) {
       if (queue[i].type === 'analyse' && queue[i].tabId === tabId) {
-        pending.delete(queue[i].id);
         queue.splice(i, 1);
       }
     }
+    pending.set(id, { tabId, revision: msg.revision });
 
     queue.push({
       type: 'analyse',
@@ -173,10 +269,10 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     return Promise.resolve({ ok: true, id });
   }
   if (msg.type === 'status') {
-    return Promise.resolve({ ready, engine: engineName, settings });
+    return Promise.resolve({ ready, engine: engineName, settings, lastError });
   }
   if (msg.type === 'getSettings') {
-    return Promise.resolve({ settings, ready, engine: engineName });
+    return Promise.resolve({ settings, ready, engine: engineName, lastError });
   }
   if (msg.type === 'saveSettings') {
     settings = sanitizeSettings(msg.settings);

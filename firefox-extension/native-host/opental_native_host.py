@@ -10,11 +10,18 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 HOST_NAME = "com.opental.analysis"
-ROOT = Path(__file__).resolve().parents[2]
-ENGINE = ROOT / "opental"
+_ROOT_OVERRIDE = os.environ.get("OPENTAL_ROOT")
+ROOT = Path(_ROOT_OVERRIDE).expanduser() if _ROOT_OVERRIDE else Path(__file__).resolve().parents[2]
+_ENGINE_OVERRIDE = os.environ.get("OPENTAL_ENGINE")
+if _ENGINE_OVERRIDE:
+    _ENGINE_PATH = Path(_ENGINE_OVERRIDE).expanduser()
+    ENGINE = (_ENGINE_PATH if _ENGINE_PATH.is_absolute() else ROOT / _ENGINE_PATH).resolve()
+else:
+    ENGINE = ROOT / "opental"
 MAX_MOVES = 500
 MIN_MOVETIME = 50
 MAX_MOVETIME = 10000
@@ -24,8 +31,22 @@ MAX_DEPTH = 30
 SCORE_RE = re.compile(r"\bscore\s+(cp|mate)\s+(-?\d+)")
 PV_RE = re.compile(r"\bpv\s+(.*)$")
 MULTIPV_RE = re.compile(r"\bmultipv\s+(\d+)")
+MOVE_RE = re.compile(r"[a-h][1-8][a-h][1-8][qrbn]?")
+CASTLING_RE = re.compile(r"[KQkq]+")
+EP_RE = re.compile(r"[a-h][36]")
+
+MAX_FEN_LENGTH = 128
+MAX_STDERR_LINES = 20
+DEFAULT_LOG = (
+    Path.home() / "Library/Logs/opental_native_host.log"
+    if sys.platform == "darwin"
+    else Path.home() / ".cache/opental_native_host.log"
+)
+HOST_LOG = Path(os.environ.get("OPENTAL_HOST_LOG", str(DEFAULT_LOG))).expanduser()
 
 out_lock = threading.Lock()
+stderr_lock = threading.Lock()
+stderr_tail = deque(maxlen=MAX_STDERR_LINES)
 
 
 def send(msg):
@@ -42,6 +63,34 @@ def send(msg):
         os._exit(0)
 
 
+def log_stderr(line):
+    with stderr_lock:
+        stderr_tail.append(line)
+    try:
+        HOST_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with HOST_LOG.open("a", encoding="utf-8") as log:
+            log.write(line + "\n")
+    except Exception:
+        pass
+
+
+def with_stderr(message):
+    with stderr_lock:
+        lines = list(stderr_tail)
+    if lines:
+        return message + " | engine stderr: " + " | ".join(lines[-3:])
+    return message
+
+
+def log_event(message):
+    try:
+        HOST_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with HOST_LOG.open("a", encoding="utf-8") as log:
+            log.write(time.strftime("%Y-%m-%d %H:%M:%S") + " " + message + "\n")
+    except Exception:
+        pass
+
+
 def recv():
     header = sys.stdin.buffer.read(4)
     if not header:
@@ -55,10 +104,54 @@ def recv():
     return json.loads(payload.decode("utf-8"))
 
 
-def clean_token(value, label):
-    if not isinstance(value, str) or "\n" in value or "\r" in value:
+def clean_token(value, label, max_length=256):
+    if (not isinstance(value, str) or len(value) > max_length
+            or any(ord(char) < 0x20 or ord(char) == 0x7f for char in value)):
         raise ValueError("invalid " + label)
     return value
+
+
+def valid_placement(placement):
+    rows = placement.split("/")
+    if len(rows) != 8:
+        return False
+    for row in rows:
+        if not row:
+            return False
+        squares = 0
+        for char in row:
+            if char.isdigit():
+                squares += int(char)
+            elif char in "pnbrqkPNBRQK":
+                squares += 1
+            else:
+                return False
+        if squares != 8:
+            return False
+    return True
+
+
+def clean_fen(value):
+    fen = clean_token(value, "fen", MAX_FEN_LENGTH)
+    if fen == "startpos":
+        return fen
+    parts = fen.split(" ")
+    if len(parts) < 4 or len(parts) > 6 or any(not part for part in parts):
+        raise ValueError("invalid fen: expected 4 to 6 fields")
+    while len(parts) < 6:
+        parts.append("0" if len(parts) == 4 else "1")
+    placement, turn, castling, ep, halfmove, fullmove = parts
+    if not valid_placement(placement) or turn not in ("w", "b"):
+        raise ValueError("invalid fen: placement or side to move")
+    if castling != "-":
+        if not CASTLING_RE.fullmatch(castling) or len(set(castling)) != len(castling):
+            raise ValueError("invalid fen: castling rights")
+        castling = "".join(char for char in "KQkq" if char in castling)
+    if ep != "-" and not EP_RE.fullmatch(ep):
+        raise ValueError("invalid fen: en passant square")
+    if not halfmove.isdigit() or not fullmove.isdigit():
+        raise ValueError("invalid fen: move counters")
+    return " ".join([placement, turn, castling, ep, halfmove, fullmove])
 
 
 BOOL_OPTIONS = {"UseBook", "VerboseBook", "Ponder", "TalMode", "TalRandom"}
@@ -93,7 +186,11 @@ def parse_option(name, value):
 class EngineBridge:
     def __init__(self):
         if not ENGINE.is_file():
-            raise RuntimeError("OpenTal binary not found: " + str(ENGINE))
+            raise RuntimeError(
+                "OpenTal binary not found: " + str(ENGINE) + ". Build it with make in " + str(ROOT)
+            )
+        if not os.access(ENGINE, os.X_OK):
+            raise RuntimeError("OpenTal binary is not executable: " + str(ENGINE))
         self.proc = None
         self.stdout_queue = None
         self.reader_thread = None
@@ -113,6 +210,7 @@ class EngineBridge:
         self.search_mode = "time"
         self.configured = {}
         self.name = "unknown"
+        self.searching = False
         self._start()
         threading.Thread(target=self._search_loop, daemon=True).start()
 
@@ -122,6 +220,7 @@ class EngineBridge:
     def _kill(self):
         p = self.proc
         self.proc = None
+        self.searching = False
         if not p:
             return
         try:
@@ -152,20 +251,30 @@ class EngineBridge:
             except Exception:
                 pass
 
+    def _stderr_reader(self, proc):
+        try:
+            for line in proc.stderr:
+                log_stderr(line.rstrip("\r\n"))
+        except Exception:
+            pass
+
     def _start(self):
         self._kill()
+        with stderr_lock:
+            stderr_tail.clear()
         self.stdout_queue = queue.Queue()
         self.proc = subprocess.Popen(
             [str(ENGINE)],
             cwd=str(ROOT),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             text=True,
             bufsize=1,
         )
         self.reader_thread = threading.Thread(target=self._reader, args=(self.proc, self.stdout_queue), daemon=True)
         self.reader_thread.start()
+        threading.Thread(target=self._stderr_reader, args=(self.proc,), daemon=True).start()
         self.name = self._handshake()
         if self.configured:
             self._apply_options(self.configured)
@@ -188,12 +297,12 @@ class EngineBridge:
         while time.monotonic() < end:
             line = self._readline(min(0.5, max(0.05, end - time.monotonic())))
             if line is None:
-                raise RuntimeError("OpenTal exited waiting for readyok")
+                raise RuntimeError(with_stderr("OpenTal exited waiting for readyok"))
             if line == "":
                 continue
             if line.strip() == "readyok":
                 return
-        raise RuntimeError("Timed out waiting for readyok")
+        raise RuntimeError(with_stderr("Timed out waiting for readyok"))
 
     def _uci(self, command):
         with self.stdin_lock:
@@ -202,8 +311,12 @@ class EngineBridge:
             try:
                 self.proc.stdin.write(command + "\n")
                 self.proc.stdin.flush()
+                # Set while stdin_lock is held so stop() cannot miss the tiny
+                # window between starting a search and recording that fact.
+                if command.startswith("go "):
+                    self.searching = True
             except Exception as exc:
-                raise RuntimeError("OpenTal write failed: " + str(exc))
+                raise RuntimeError(with_stderr("OpenTal write failed: " + str(exc)))
 
     def _handshake(self):
         self._uci("uci")
@@ -212,7 +325,7 @@ class EngineBridge:
         while time.monotonic() < end:
             line = self._readline(min(0.5, max(0.05, end - time.monotonic())))
             if line is None:
-                raise RuntimeError("OpenTal exited during UCI handshake")
+                raise RuntimeError(with_stderr("OpenTal exited during UCI handshake"))
             if line == "":
                 continue
             s = line.strip()
@@ -282,28 +395,30 @@ class EngineBridge:
 
     def stop(self):
         with self.stdin_lock:
+            # Idle stops are a no-op. Active stops only WRITE: stdout belongs
+            # to the search worker/io_lock owner. Draining here used to steal
+            # readyok from the worker and block configure() for 15 seconds.
+            if not self.searching:
+                return
             if self._alive() and self.proc and self.proc.stdin:
                 try:
                     self.proc.stdin.write("stop\n")
                     self.proc.stdin.flush()
                 except Exception:
                     pass
-            # Drain whatever the engine still emits for the aborted search so
-            # it cannot be mistaken for the bestmove of the next search.
-            deadline = time.monotonic() + 0.5
-            while time.monotonic() < deadline:
-                line = self._readline(0.05)
-                if line is None:
-                    break
-                if line.strip().startswith("bestmove"):
-                    break
+            self.searching = False
+            # The engine finishes the cancelled search before processing the
+            # next isready. _wait_ready() ignores its stale bestmove and waits
+            # for readyok, which is the clean boundary before the next go.
 
     def analyse(self, msg):
-        fen = clean_token(msg.get("fen", "startpos"), "fen")
+        fen = clean_fen(msg.get("fen", "startpos"))
         moves = msg.get("moves", [])
         if not isinstance(moves, list) or len(moves) > MAX_MOVES:
             raise ValueError("invalid move list")
-        moves = [clean_token(m, "move") for m in moves]
+        moves = [clean_token(m, "move", 8) for m in moves]
+        if any(not MOVE_RE.fullmatch(m) for m in moves):
+            raise ValueError("invalid move: expected UCI coordinates")
         movetime = int(msg.get("movetime", self.movetime))
         movetime = max(MIN_MOVETIME, min(MAX_MOVETIME, movetime))
         depth = int(msg.get("depth", self.depth))
@@ -322,6 +437,9 @@ class EngineBridge:
         else:
             position = "position fen " + fen
 
+        if len(position) > 4000:
+            raise ValueError("position exceeds engine command buffer")
+
         self.generation += 1
         self.stop()
         self.requests.put((self.generation, msg.get("id"), position, search_mode, movetime, depth, style))
@@ -335,15 +453,17 @@ class EngineBridge:
         else:
             deadline = time.monotonic() + value / 1000 + 8
         while time.monotonic() < deadline:
-            if gen != self.generation:
-                return found, None
             line = self._readline(min(0.25, max(0.02, deadline - time.monotonic())))
             if line is None:
                 return found, None
             if line == "":
                 continue
             s = line.strip()
-            if s.startswith("info ") and " score " in s:
+            # A superseded search must still be read through bestmove before
+            # io_lock is released. OpenTal discards most commands sent while a
+            # search is active, so sending the next position/isready earlier
+            # can lose those commands and stall the bridge for 15 seconds.
+            if gen == self.generation and s.startswith("info ") and " score " in s:
                 multipv = MULTIPV_RE.search(s)
                 score = SCORE_RE.search(s)
                 pv = PV_RE.search(s)
@@ -360,6 +480,7 @@ class EngineBridge:
             elif s.startswith("bestmove "):
                 parts = s.split()
                 best = parts[1] if len(parts) > 1 else "(none)"
+                self.searching = False
                 return found, best
         return found, best
 
@@ -367,22 +488,38 @@ class EngineBridge:
         with self.io_lock:
             self.stop()  # abort anything stale still running
             self._ensure()
+            if gen != self.generation:
+                return {}, None
             self._uci("ucinewgame")
             self._uci(position)
             self._wait_ready(15)
+            if gen != self.generation:
+                return {}, None
             self._uci("setoption name Style value " + style)
             self._wait_ready(15)
+            if gen != self.generation:
+                return {}, None
             if search_mode == "depth":
                 self._uci("go depth " + str(depth))
-                return self._collect(gen, "depth", depth)
             else:
                 self._uci("go movetime " + str(movetime))
-                return self._collect(gen, "time", movetime)
+            # If cancellation landed between the last generation check and go,
+            # stop this newly started search too, then drain it to bestmove.
+            if gen != self.generation:
+                self.stop()
+            return self._collect(gen, search_mode, depth if search_mode == "depth" else movetime)
+
+    def _send_superseded(self, msg_id):
+        """Settle a cancelled request so the background never waits forever."""
+        if msg_id is not None:
+            log_event("superseded id=" + str(msg_id))
+            send({"type": "error", "id": msg_id, "message": "superseded"})
 
     def _search_loop(self):
         while True:
             gen, msg_id, position, search_mode, movetime, depth, style = self.requests.get()
             if gen != self.generation:
+                self._send_superseded(msg_id)
                 continue
             try:
                 found, best = self._run_search(gen, position, search_mode, movetime, depth, style)
@@ -390,6 +527,7 @@ class EngineBridge:
                 # result belongs to the previous position and must NOT be
                 # sent - it would draw the old arrow over the new board.
                 if gen != self.generation:
+                    self._send_superseded(msg_id)
                     continue
                 if best is None and self._alive():
                     self.stop()
@@ -398,15 +536,19 @@ class EngineBridge:
                         found.update(f2)
                         best = b2
                 if gen != self.generation:
+                    self._send_superseded(msg_id)
                     continue
                 if best is None and not self._alive():
-                    raise RuntimeError("OpenTal engine exited during search")
+                    raise RuntimeError(with_stderr("OpenTal engine exited during search"))
                 if best is None:
                     raise RuntimeError("No bestmove received from engine")
                 if gen == self.generation:
-                    send(self._result(msg_id, (found, best)))
+                    result = self._result(msg_id, (found, best))
+                    log_event("analysis id=" + str(msg_id) + " bestmove=" + str(result.get("bestmove")))
+                    send(result)
             except Exception as exc:
                 if gen != self.generation:
+                    self._send_superseded(msg_id)
                     continue
                 try:
                     if not self._alive():
@@ -414,13 +556,18 @@ class EngineBridge:
                             self._start()
                     found, best = self._run_search(gen, position, search_mode, movetime, depth, style)
                     if gen != self.generation:
+                        self._send_superseded(msg_id)
                         continue
                     if best is None:
                         raise RuntimeError(str(exc))
-                    send(self._result(msg_id, (found, best)))
+                    result = self._result(msg_id, (found, best))
+                    log_event("analysis id=" + str(msg_id) + " bestmove=" + str(result.get("bestmove")))
+                    send(result)
                 except Exception as exc2:
                     if gen == self.generation:
                         send({"type": "error", "id": msg_id, "message": str(exc2)})
+                    else:
+                        self._send_superseded(msg_id)
 
     def _result(self, msg_id, collected):
         found, best = collected
@@ -436,22 +583,70 @@ class EngineBridge:
         }
 
 
+def self_test():
+    """Human-readable smoke test used by install-native-host.py --check."""
+    bridge = EngineBridge()
+    try:
+        bridge.configure({
+            "searchMode": "time",
+            "movetime": 200,
+            "depth": 12,
+            "options": {
+                "Hash": 128,
+                "Threads": 1,
+                "MultiPV": 1,
+                "UseBook": True,
+                "Ponder": True,
+                "Style": "tal",
+                "TalMode": True,
+                "TalRandom": False,
+            },
+        })
+        _, best = bridge._run_search(bridge.generation, "position startpos", "time", 200, 12, "tal")
+        if not best:
+            raise RuntimeError("engine did not return a bestmove")
+        print("engine:", bridge.name)
+        print("bestmove:", best)
+    finally:
+        bridge._kill()
+    return 0
+
+
 def main():
+    if "--self-test" in sys.argv:
+        return self_test()
+
+    log_event(
+        "host started pid={pid} python={python} root={root} engine={engine} argv={argv}".format(
+            pid=os.getpid(),
+            python=sys.executable,
+            root=ROOT,
+            engine=ENGINE,
+            argv=" ".join(sys.argv),
+        )
+    )
     try:
         bridge = EngineBridge()
     except Exception as exc:
-        send({"type": "error", "message": str(exc)})
+        message = with_stderr(str(exc))
+        log_event("fatal: " + message)
+        send({"type": "fatal", "message": message})
         return
     send({"type": "ready", "engine": bridge.name, "host": HOST_NAME})
+    log_event("ready: " + bridge.name)
     while True:
         try:
             msg = recv()
         except Exception as exc:
+            log_event("bad native message: " + str(exc))
             send({"type": "error", "message": "bad native message: " + str(exc)})
             continue
         if msg is None:
+            log_event("stdin closed")
             break
         kind = msg.get("type")
+        if kind != "ping":
+            log_event("received " + str(kind))
         try:
             if kind == "ping":
                 send({"type": "pong", "engine": bridge.name})
@@ -466,6 +661,7 @@ def main():
             else:
                 send({"type": "error", "id": msg.get("id"), "message": "unknown type"})
         except Exception as exc:
+            log_event("request failed: " + str(exc))
             send({"type": "error", "id": msg.get("id"), "message": str(exc)})
     try:
         bridge.stop()
