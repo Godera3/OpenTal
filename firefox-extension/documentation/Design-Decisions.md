@@ -25,13 +25,13 @@ architectural template; it is not the product the user pointed at.
 
 ## Engine boundary
 
-Firefox WebExtensions cannot execute the native `opental` ELF directly. The
+Firefox WebExtensions cannot execute the native `opental` executable directly. The
 chosen bridge is a native messaging host:
 
 ```
 content script (chess.com or lichess.org DOM)
     -> background script (extension)
-    -> native host (Python, stdin/stdout JSON lines)
+    -> native host (Python, length-prefixed JSON over stdin/stdout)
     -> OpenTal process (UCI over stdin/stdout)
     -> same path back
 ```
@@ -41,8 +41,11 @@ threads and book-file I/O, and the native host keeps full engine strength and
 the existing opening book. The cost is a one-time helper registration on this
 machine.
 
-The host must launch the engine with cwd = OpenTal repository root. Engine
-identity for verification: `id name OpenTal 2.0 - Tal Style Edition`, author
+The installer supports Linux and macOS. It copies the engine, host, and books
+into a per-user runtime directory and launches the engine with that directory
+as cwd, so relative book paths resolve without depending on the repository
+location or macOS Desktop permissions. Engine identity for verification:
+`id name OpenTal 2.0 - Tal Style Edition`, author
 line `Pawel Koziol (Rodent), Pablo Vazquez (Sungorus 1.4), Gabriel (OpenTal
 Tal-style edition)`.
 

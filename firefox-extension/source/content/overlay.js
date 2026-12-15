@@ -9,6 +9,9 @@
     hash: 128,
     threads: 1,
     multiPv: 1,
+    lineOpacity1: 100,
+    lineOpacity2: 80,
+    lineOpacity3: 80,
     useBook: true,
     talMode: true,
     talRandom: false,
@@ -154,6 +157,19 @@
         <div class="row">
           <div class="row-head"><span class="label">Lines</span><span class="value" id="multiPvVal"></span></div>
           <input id="multiPv" type="range" min="1" max="3" step="1">
+        </div>
+
+        <div class="row">
+          <div class="row-head"><span class="label">PV1 opacity</span><span class="value" id="opacity1Val">100%</span></div>
+          <input id="lineOpacity1" type="range" min="0" max="100" step="5">
+        </div>
+        <div class="row">
+          <div class="row-head"><span class="label">PV2 opacity</span><span class="value" id="opacity2Val">80%</span></div>
+          <input id="lineOpacity2" type="range" min="0" max="100" step="5">
+        </div>
+        <div class="row">
+          <div class="row-head"><span class="label">PV3 opacity</span><span class="value" id="opacity3Val">80%</span></div>
+          <input id="lineOpacity3" type="range" min="0" max="100" step="5">
         </div>
 
         <div class="toggles">
@@ -381,6 +397,9 @@
     $('hash').value = settings.hash;
     $('threads').value = settings.threads;
     $('multiPv').value = settings.multiPv;
+    $('lineOpacity1').value = settings.lineOpacity1;
+    $('lineOpacity2').value = settings.lineOpacity2;
+    $('lineOpacity3').value = settings.lineOpacity3;
     $('useBook').checked = !!settings.useBook;
     $('talMode').checked = !!settings.talMode;
     $('talRandom').checked = !!settings.talRandom;
@@ -392,6 +411,9 @@
     $('hashVal').textContent = settings.hash + ' MB';
     $('threadsVal').textContent = String(settings.threads);
     $('multiPvVal').textContent = String(settings.multiPv);
+    $('opacity1Val').textContent = settings.lineOpacity1 + '%';
+    $('opacity2Val').textContent = settings.lineOpacity2 + '%';
+    $('opacity3Val').textContent = settings.lineOpacity3 + '%';
     $('modeVal').textContent = isDepth ? 'Fixed depth' : 'Time';
     $('modeTime').classList.toggle('active', !isDepth);
     $('modeDepth').classList.toggle('active', isDepth);
@@ -408,6 +430,9 @@
       hash: Number($('hash').value),
       threads: Number($('threads').value),
       multiPv: Number($('multiPv').value),
+      lineOpacity1: Number($('lineOpacity1').value),
+      lineOpacity2: Number($('lineOpacity2').value),
+      lineOpacity3: Number($('lineOpacity3').value),
       useBook: $('useBook').checked,
       // Tal-only switches are forced off for the other personalities.
       talMode: isTal ? $('talMode').checked : true,
@@ -442,9 +467,8 @@
       if (version !== saveVersion) return;
       if (response && response.settings) settings = response.settings;
       syncForm();
-      setStatus('Saved. Re-analysing…');
       const state = window.OpenTalBoard && window.OpenTalBoard.current ? window.OpenTalBoard.current() : null;
-      requestAnalysis(state);
+      setStatus(requestAnalysis(state, true) ? 'Saved. Re-analysing…' : 'Saved. No board detected.');
     } catch (error) {
       if (version !== saveVersion) return;
       setStatus('Could not save settings.');
@@ -466,7 +490,7 @@
       queueAutoSave({ searchMode: 'depth' }, 0);
     });
 
-    ['movetime', 'depth', 'hash', 'threads', 'multiPv'].forEach((id) => {
+    ['movetime', 'depth', 'hash', 'threads', 'multiPv', 'lineOpacity1', 'lineOpacity2', 'lineOpacity3'].forEach((id) => {
       $(id).addEventListener('input', () => queueAutoSave(null, 400));
       $(id).addEventListener('change', () => queueAutoSave(null, 0));
     });
@@ -498,6 +522,7 @@
     try {
       const response = await browser.runtime.sendMessage({ type: 'getSettings' });
       if (response && response.settings) settings = Object.assign({}, DEFAULT_SETTINGS, response.settings);
+      if (response && response.lastError && panelOpen) setStatus(response.lastError);
     } catch (error) { /* use defaults */ }
     syncForm();
   }
@@ -613,6 +638,8 @@
     const match = /^([a-h][1-8])([a-h][1-8])([qrbn])?$/.exec(move || '');
     if (!match) return false;
     const cls = 'pv' + rank;
+    const opacitySetting = Number(settings['lineOpacity' + rank]);
+    const opacity = Math.max(0, Math.min(100, Number.isFinite(opacitySetting) ? opacitySetting : 100)) / 100;
     const from = squareCentre(match[1]);
     const to = squareCentre(match[2]);
     const dx = to.x - from.x;
@@ -636,6 +663,7 @@
     shaft.setAttribute('x2', baseX);
     shaft.setAttribute('y2', baseY);
     shaft.setAttribute('stroke-width', String(shaftWidth));
+    shaft.setAttribute('style', 'opacity: ' + opacity + '; stroke-opacity: ' + opacity);
     svgGroup.appendChild(shaft);
 
     const head = document.createElementNS(ns, 'polygon');
@@ -645,6 +673,7 @@
       baseX + px * headWidth, baseY + py * headWidth,
       baseX - px * headWidth, baseY - py * headWidth
     ].join(' '));
+    head.setAttribute('style', 'opacity: ' + opacity + '; fill-opacity: ' + opacity);
     svgGroup.appendChild(head);
     return true;
   }
@@ -657,6 +686,17 @@
       window.OpenTalDebug.lastDrawAt = Date.now();
       lastAnalysis = result || null;
       clear();
+
+      // The engine analysed lastFen using lastFen's own side-to-move field.
+      // If that disagrees with lastTurn (whose turn the board detector thinks
+      // it is), the result is for the wrong side - drawing it would show the
+      // opponent's best move on your turn. Skip instead.
+      const fenTurn = lastFen ? String(lastFen).split(' ')[1] : null;
+      if (fenTurn && lastTurn && fenTurn !== lastTurn) {
+        console.log('[OpenTal] draw skipped: fen side-to-move mismatch', fenTurn, lastTurn);
+        setStatus('Position out of sync - waiting for next move');
+        return;
+      }
 
       const best = result && result.bestmove != null ? String(result.bestmove) : '';
       const hasLines = result && Array.isArray(result.lines) && result.lines.length > 0;
@@ -713,16 +753,40 @@
   }
 
   let inFlightFen = null;
-  function requestAnalysis(state) {
-    if (!state || !state.fen) return;
+  let responseTimer = null;
+
+  function clearResponseTimeout() {
+    if (responseTimer) clearTimeout(responseTimer);
+    responseTimer = null;
+  }
+
+  function armResponseTimeout(state) {
+    clearResponseTimeout();
+    const expectedRevision = state.revision;
+    const expectedFen = state.fen;
+    const timeout = settings.searchMode === 'depth'
+      ? 35000
+      : Math.max(5000, (Number(settings.movetime) || 250) + 5000);
+    responseTimer = setTimeout(() => {
+      responseTimer = null;
+      if (expectedRevision !== revision) return;
+      const current = window.OpenTalBoard && window.OpenTalBoard.current ? window.OpenTalBoard.current() : null;
+      if (!current || current.fen !== expectedFen) return;
+      setStatus(panelOpen ? 'No analysis response. Retrying…' : ($('status') ? $('status').textContent : ''));
+      requestAnalysis(current, true);
+    }, timeout);
+  }
+
+  function requestAnalysis(state, force) {
+    if (!state || !state.fen) return false;
     ensureHost();
     // A search for this exact position is already running - don't queue a
-    // duplicate. The native host aborts the previous search on every new
-    // request, so piling requests up made it restart forever and never
-    // produce a result.
-    if (inFlightFen === state.fen) return;
+    // duplicate. Settings saves pass force=true because the same position must
+    // be searched again with the new settings.
+    if (!force && inFlightFen === state.fen) return false;
     inFlightFen = state.fen;
     $('badge').textContent = 'TAL …';
+    armResponseTimeout(state);
     browser.runtime.sendMessage({
       type: 'analyse',
       fen: state.fen,
@@ -736,9 +800,12 @@
       inFlightFen = null;
     }).catch((error) => {
       inFlightFen = null;
+      clearResponseTimeout();
       $('badge').textContent = 'TAL — bridge unavailable';
       console.log('[OpenTal] send failed', error);
+      scheduleRetry(1500);
     });
+    return true;
   }
 
   let retryTimer = null;
@@ -757,11 +824,19 @@
       // host can still deliver a result for the previous position after the
       // opponent has moved; accepting it left the old arrow on the board.
       if (msg.revision != null && msg.revision !== revision) return;
+      clearResponseTimeout();
       console.log('[OpenTal] analysis', msg);
       draw(msg);
     } else if (msg.type === 'error') {
       if (msg.revision != null && msg.revision !== revision) return;
+      // A superseded/cancelled request is normal when the board changes mid-
+      // search; never surface it as a failure or trigger a retry.
+      if (msg.message === 'superseded') {
+        console.log('[OpenTal] superseded (ignored)', msg);
+        return;
+      }
       console.log('[OpenTal] error', msg);
+      clearResponseTimeout();
       ensureHost();
       clear();
       $('badge').textContent = 'TAL — ' + (msg.message || 'error').slice(0, 48);
@@ -780,6 +855,7 @@
     lastAnalysis = null;
     ensureHost();
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    clearResponseTimeout();
     window.OpenTalDebug = window.OpenTalDebug || {};
     window.OpenTalDebug.lastSentFen = state.fen;
     window.OpenTalDebug.lastMoves = lastMoves.slice();
