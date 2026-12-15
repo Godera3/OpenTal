@@ -246,8 +246,10 @@ static void HumanNewGame() {
             Par.human_shield_delta = 0;
             break;
     }
-    Par.human_window = 25 + my_random(35);
-    Par.human_blur = 8 + my_random(12);
+    // Strength scales how wide the human errs and how noisy the eval is.
+    // 100 = near-perfect (window ~10-35cp), 0 = beginner (window ~55-80cp).
+    Par.human_window = (10 + (100 - Par.human_strength)) / 2 + my_random(25);
+    Par.human_blur = 4 + (100 - Par.human_strength) / 6 + my_random(8);
     Par.human_last_score = 0;
     MainBook.SetBookName(repertoire[my_random(6)]);
     // Re-apply the base weights with the new form multipliers.
@@ -374,13 +376,28 @@ void ParseGo(POS *p, const char *ptr) {
         }
     }
 
-    // The Human has a human clock: quick on easy positions, long thinks
-    // on hard ones, and never the same twice.
+    // The Human has a human clock, and it is difficulty-aware: the more
+    // options and danger a position holds, the longer the think. Easy
+    // recaptures are quick, complicated positions get long thinks, and a
+    // jitter keeps it from ever becoming a metronome.
     if (Par.style_id == STYLE_HUMAN && cEngine::msMoveTime >= 0) {
-        int pct = 50 + my_random(100);           // 0.5x - 1.5x
-        if (my_random(100) < 10) pct += 150;     // occasional long think
-        int64_t t = cEngine::msMoveTime * pct / 100;
-        if (t < 50) t = 50;                      // never instant-flag
+        int mbuf[256];
+        int *end;
+        if (p->InCheck()) end = p->GenerateSpecial(mbuf);
+        else {
+            end = p->GenerateCaptures(mbuf);
+            end = p->GenerateQuiet(end);
+        }
+        int move_count = (int)(end - mbuf);
+        int pct = 20 + move_count * 4;               // ~0.5x quiet, ~3x complex
+        if (p->InCheck()) pct += 40;                 // evasions deserve a think
+        if (Abs(Par.human_last_score) > 150) pct += 20; // sharp position
+        pct = Min(pct, 300);
+        pct = pct * (80 + my_random(40)) / 100;      // 0.8x - 1.2x human noise
+        int64_t base = Max(cEngine::msMoveTime, (int64_t)800);
+        int64_t t = base * pct / 100;
+        if (t < 50) t = 50;
+        if (t > 8000) t = 8000;                      // never absurdly long
         cEngine::msMoveTime = t;
     }
 

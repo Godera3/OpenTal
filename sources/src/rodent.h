@@ -537,6 +537,7 @@ class cParam {
     int human_shield_delta = 0; // per-game form: king-shield adjustment
     int human_blur = 12;        // per-game eval noise amplitude
     int human_last_score = 0;   // previous search score, drives mood swings
+    int human_strength = 70;    // 0-100: scales the accuracy window and blur
     int values[N_OF_VAL]; // evaluation parameters
     int max_val[N_OF_VAL];
     int min_val[N_OF_VAL];

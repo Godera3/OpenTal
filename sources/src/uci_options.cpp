@@ -45,6 +45,7 @@ void PrintUciOptions() {
     printf("option name TimeBuffer type spin default %d min 0 max 1000\n", Glob.time_buffer);
 
     printf("option name Style type combo default tal var tal var morphy var capablanca var fischer var petrosian var nimzowitsch var human\n");
+    printf("option name HumanStrength type spin default 70 min 0 max 100\n");
 
     printf("option name TalMode type check default true\n");  // Pure Tal Mode always on
     printf("option name TalRandom type check default false\n");
@@ -171,6 +172,10 @@ void ParseSetoption(const char *ptr) {
         Trans.Clear();
         Glob.should_clear = false;
         printf("info string Tal Random %s\n", Par.tal_random ? "ON" : "OFF");
+    } else if (strcmp(name, "humanstrength") == 0)                       {
+        int v = atoi(value);
+        Par.human_strength = Max(0, Min(100, v));
+        // Resample accuracy and noise on the next game with the new level.
     } else if (strcmp(name, "style") == 0)                                 {
         Par.SetStyle(value);
         // The personality changed, so every evaluation cached in the
