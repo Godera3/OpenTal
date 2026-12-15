@@ -16,7 +16,8 @@
     talMode: true,
     talRandom: false,
     ponder: true,
-    style: 'tal'
+    style: 'tal',
+    humanStrength: 70
   };
 
   const MARKUP = `
@@ -72,6 +73,8 @@
         backdrop-filter: blur(14px);
       }
       .panel.hidden { display: none; }
+      .panel.human .engine-only { display: none; }
+      .panel:not(.human) .human-only { display: none; }
       .title { font: 700 14px/1.2 system-ui, sans-serif; color: #ffd166; margin-bottom: 2px; }
       .sub { font: 500 11px/1.4 system-ui, sans-serif; color: rgba(243,239,230,0.65); margin-bottom: 12px; }
       .row { margin-bottom: 10px; }
@@ -131,48 +134,48 @@
         <div class="title">OpenTal</div>
         <div class="sub">Tal-style analysis for both sides. Bot games & puzzles only.</div>
 
-        <div class="row">
+        <div class="row engine-only">
           <div class="row-head"><span class="label">Search</span><span class="value" id="modeVal"></span></div>
           <div class="mode-switch">
             <button class="mode-btn" id="modeTime" type="button">Time</button>
             <button class="mode-btn" id="modeDepth" type="button">Fixed depth</button>
           </div>
         </div>
-        <div class="row" id="movetimeRow">
+        <div class="row engine-only" id="movetimeRow">
           <div class="row-head"><span class="label">Think time</span><span class="value" id="movetimeVal"></span></div>
           <input id="movetime" type="range" min="100" max="4000" step="50">
         </div>
-        <div class="row" id="depthRow">
+        <div class="row engine-only" id="depthRow">
           <div class="row-head"><span class="label">Depth</span><span class="value" id="depthVal"></span></div>
           <input id="depth" type="range" min="1" max="30" step="1">
         </div>
-        <div class="row">
+        <div class="row engine-only">
           <div class="row-head"><span class="label">Hash</span><span class="value" id="hashVal"></span></div>
           <input id="hash" type="range" min="16" max="1024" step="16">
         </div>
-        <div class="row">
+        <div class="row engine-only">
           <div class="row-head"><span class="label">Threads</span><span class="value" id="threadsVal"></span></div>
           <input id="threads" type="range" min="1" max="8" step="1">
         </div>
-        <div class="row">
+        <div class="row engine-only">
           <div class="row-head"><span class="label">Lines</span><span class="value" id="multiPvVal"></span></div>
           <input id="multiPv" type="range" min="1" max="3" step="1">
         </div>
 
-        <div class="row">
+        <div class="row engine-only">
           <div class="row-head"><span class="label">PV1 opacity</span><span class="value" id="opacity1Val">100%</span></div>
           <input id="lineOpacity1" type="range" min="0" max="100" step="5">
         </div>
-        <div class="row">
+        <div class="row engine-only">
           <div class="row-head"><span class="label">PV2 opacity</span><span class="value" id="opacity2Val">80%</span></div>
           <input id="lineOpacity2" type="range" min="0" max="100" step="5">
         </div>
-        <div class="row">
+        <div class="row engine-only">
           <div class="row-head"><span class="label">PV3 opacity</span><span class="value" id="opacity3Val">80%</span></div>
           <input id="lineOpacity3" type="range" min="0" max="100" step="5">
         </div>
 
-        <div class="toggles">
+        <div class="toggles engine-only">
           <label class="toggle"><input id="useBook" type="checkbox">Opening book</label>
           <label class="toggle tal-only"><input id="talMode" type="checkbox">Tal mode</label>
           <label class="toggle tal-only"><input id="talRandom" type="checkbox">Tal randomness</label>
@@ -191,6 +194,11 @@
             <option value="nimzowitsch">Aaron Nimzowitsch — hypermodern: blockades your pawns, controls the center from afar, attacks only once you are tied up</option>
             <option value="human">The Human — club-night intuition: small mistakes, mood swings, human clock, a new repertoire every game</option>
           </select>
+        </div>
+
+        <div class="row human-only">
+          <div class="row-head"><span class="label">Human strength</span><span class="value" id="humanStrengthVal">70%</span></div>
+          <input id="humanStrength" type="range" min="0" max="100" step="5">
         </div>
 
         <div class="actions">
@@ -381,6 +389,9 @@
 
   function applyStyleVisibility() {
     const isTal = settings.style === 'tal';
+    // Full human mode: engine knobs are hidden, only the strength slider
+    // and one arrow remain - people do not have depth or hash settings.
+    $('panel').classList.toggle('human', settings.style === 'human');
     ['talMode', 'talRandom'].forEach((id) => {
       const label = id === 'talMode' ? 'talMode' : 'talRandom';
       const input = $(id);
@@ -416,6 +427,8 @@
     $('opacity1Val').textContent = settings.lineOpacity1 + '%';
     $('opacity2Val').textContent = settings.lineOpacity2 + '%';
     $('opacity3Val').textContent = settings.lineOpacity3 + '%';
+    $('humanStrength').value = settings.humanStrength;
+    $('humanStrengthVal').textContent = settings.humanStrength + '%';
     $('modeVal').textContent = isDepth ? 'Fixed depth' : 'Time';
     $('modeTime').classList.toggle('active', !isDepth);
     $('modeDepth').classList.toggle('active', isDepth);
@@ -425,22 +438,26 @@
 
   function readForm() {
     const isTal = settings.style === 'tal';
+    const isHuman = $('style').value === 'human';
     return {
-      searchMode: settings.searchMode,
-      movetime: Number($('movetime').value),
-      depth: Number($('depth').value),
-      hash: Number($('hash').value),
-      threads: Number($('threads').value),
-      multiPv: Number($('multiPv').value),
+      // Full human mode: the engine knobs are decided for you, the way a
+      // person has no depth or hash to configure. Only strength is yours.
+      searchMode: isHuman ? 'time' : settings.searchMode,
+      movetime: isHuman ? 800 : Number($('movetime').value),
+      depth: isHuman ? 12 : Number($('depth').value),
+      hash: isHuman ? 128 : Number($('hash').value),
+      threads: isHuman ? 1 : Number($('threads').value),
+      multiPv: isHuman ? 1 : Number($('multiPv').value),
       lineOpacity1: Number($('lineOpacity1').value),
       lineOpacity2: Number($('lineOpacity2').value),
       lineOpacity3: Number($('lineOpacity3').value),
-      useBook: $('useBook').checked,
+      useBook: isHuman ? true : $('useBook').checked,
       // Tal-only switches are forced off for the other personalities.
       talMode: isTal ? $('talMode').checked : true,
       talRandom: isTal ? $('talRandom').checked : false,
-      ponder: $('ponder').checked,
-      style: $('style').value
+      ponder: isHuman ? true : $('ponder').checked,
+      style: $('style').value,
+      humanStrength: Number($('humanStrength').value)
     };
   }
 
@@ -492,7 +509,7 @@
       queueAutoSave({ searchMode: 'depth' }, 0);
     });
 
-    ['movetime', 'depth', 'hash', 'threads', 'multiPv', 'lineOpacity1', 'lineOpacity2', 'lineOpacity3'].forEach((id) => {
+    ['movetime', 'depth', 'hash', 'threads', 'multiPv', 'lineOpacity1', 'lineOpacity2', 'lineOpacity3', 'humanStrength'].forEach((id) => {
       $(id).addEventListener('input', () => queueAutoSave(null, 400));
       $(id).addEventListener('change', () => queueAutoSave(null, 0));
     });
@@ -702,7 +719,12 @@
 
       const best = result && result.bestmove != null ? String(result.bestmove) : '';
       const hasLines = result && Array.isArray(result.lines) && result.lines.length > 0;
-      const candidates = hasLines ? result.lines.slice(0, 3) : (best ? [{ move: best, score: result.score, mate: result.mate }] : []);
+      // Full human mode: a single arrow for the move the Human actually
+      // chose, not the machine's top line - like watching someone think.
+      const isHuman = settings.style === 'human';
+      const candidates = isHuman
+        ? (best ? [{ move: best, score: result.score, mate: result.mate }] : [])
+        : (hasLines ? result.lines.slice(0, 3) : (best ? [{ move: best, score: result.score, mate: result.mate }] : []));
 
       const badge = $('badge');
       if (!candidates.length || !/^([a-h][1-8])([a-h][1-8])/.test(candidates[0].move || best)) {

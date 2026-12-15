@@ -159,6 +159,7 @@ SPIN_OPTIONS = {
     "Hash": (1, 4096),
     "Threads": (1, 8),
     "MultiPV": (1, 12),
+    "HumanStrength": (0, 100),
 }
 COMBO_OPTIONS = {"Style"}
 

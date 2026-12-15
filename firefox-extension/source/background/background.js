@@ -12,7 +12,8 @@ const DEFAULT_SETTINGS = {
   talMode: true,
   talRandom: false,
   ponder: true,
-  style: 'tal'
+  style: 'tal',
+  humanStrength: 70
 };
 
 const pending = new Map();
@@ -98,7 +99,8 @@ function sanitizeSettings(input) {
     talMode: bool(source.talMode, DEFAULT_SETTINGS.talMode),
     talRandom: bool(source.talRandom, DEFAULT_SETTINGS.talRandom),
     ponder: bool(source.ponder, DEFAULT_SETTINGS.ponder),
-    style: validStyles.includes(source.style) ? source.style : DEFAULT_SETTINGS.style
+    style: validStyles.includes(source.style) ? source.style : DEFAULT_SETTINGS.style,
+    humanStrength: clamp(source.humanStrength, 0, 100, 70)
   };
 }
 
@@ -114,7 +116,8 @@ function toUciOptions(current) {
     TalMode: isTal ? current.talMode : true,
     TalRandom: isTal ? current.talRandom : false,
     Ponder: current.ponder,
-    Style: current.style
+    Style: current.style,
+    HumanStrength: current.humanStrength
   };
 }
 
