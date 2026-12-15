@@ -1173,6 +1173,9 @@ void cParam::SetStyle(const char *style) {
     } else if (strcmp(style, "nimzowitsch") == 0) {
         InitNimzowitschStyle();
         style_id = STYLE_NIMZOWITSCH;
+    } else if (strcmp(style, "human") == 0) {
+        InitHumanStyle();
+        style_id = STYLE_HUMAN;
     }
 }
 
@@ -2455,6 +2458,127 @@ void cParam::SetVal(int slot, int val, int min, int max, bool tune) {
     tunable[slot] = tune;
     if (val < min || val > max)
         printf("%14s ERROR\n", paramNames[slot]);
+}
+
+void cParam::InitHumanStyle() {
+    // The Human: a strong club player's instincts, not a perfect machine.
+    // Base weights are balanced human-GM; the per-game form multipliers
+    // (human_* fields, sampled at ucinewgame) reshape them every game.
+    DefaultWeights();
+
+    nps_limit = 0;
+    fl_weakening = false;
+    elo = 2800;
+    eval_blur = human_blur; // per-game noise, keyed by Glob.game_key
+
+    book_depth = 200;
+    book_filter = 30;
+    tal_random = false;
+    time_percentage = 100;
+
+    SetVal(B_PAIR,  25, -100, 100, false);
+    SetVal(N_PAIR,  15, -50, 50, false);
+    SetVal(R_PAIR,   5, -50, 50, false);
+    SetVal(ELEPH,    5, -50, 50, false);
+    SetVal(A_EXC,   20, -50, 50, false);
+    SetVal(A_MIN,   30, 0, 100, false);
+    SetVal(A_MAJ,   35, 0, 100, false);
+    SetVal(A_TWO,   25, 0, 100, false);
+    SetVal(A_ALL,   40, 0, 100, false);
+
+    // Human attack instincts: willing but not relentless
+    values[N_ATT1] = 7;
+    values[N_ATT2] = 3;
+    values[B_ATT1] = 9;
+    values[B_ATT2] = 4;
+    values[R_ATT1] = 11;
+    values[R_ATT2] = 5;
+    values[Q_ATT1] = 18;
+    values[Q_ATT2] = 7;
+    values[N_CHK] = 3;
+    values[B_CHK] = 5;
+    values[R_CHK] = 8;
+    values[Q_CHK] = 10;
+    values[R_CONTACT] = 20;
+    values[Q_CONTACT] = 30;
+
+    values[NTR_MG] = 4;
+    values[NTR_EG] = 3;
+    values[BTR_MG] = 4;
+    values[BTR_EG] = 3;
+    values[RTR_MG] = 2;
+    values[RTR_EG] = 2;
+    values[QTR_MG] = 3;
+    values[QTR_EG] = 4;
+
+    SetVal(W_MATERIAL, 50,  0, 200, false);
+    SetVal(W_PST, 100, 0, 200, false);
+    pst_style = 0;
+    mob_style = 0;
+    draw_score = -5; // humans fight a little past the draw offer
+    shut_up = false;
+
+    SetVal(W_OWN_ATT, 220 * human_att_pct / 100, 0, 500, false);
+    SetVal(W_OPP_ATT, 180 * human_opp_att_pct / 100, 0, 500, false);
+    SetVal(W_OWN_MOB, 160, 0, 500, false);
+    SetVal(W_OPP_MOB, 150, 0, 500, false);
+
+    SetVal(W_THREATS, 180, 0, 500, false);
+    SetVal(W_TROPISM, 100, -500, 500, false);
+    SetVal(W_PASSERS, 100, 0, 500, false);
+    SetVal(W_MASS, 90, 0, 500, false);
+    SetVal(W_CHAINS, 110, 0, 500, false);
+    SetVal(W_OUTPOSTS, 110, 0, 500, false);
+    SetVal(W_LINES, 120, 0, 500, false);
+    SetVal(W_STRUCT, 110, 0, 500, false);
+    SetVal(W_SHIELD, 120 + human_shield_delta, 0, 500, false);
+    SetVal(W_STORM, 120, 0, 500, false);
+    SetVal(W_CENTER, 120, 0, 500, false);
+
+    SetVal(W_INITIATIVE, 200, 0, 500, false);
+    SetVal(W_FOREST, 100, 0, 500, false);
+    SetVal(W_HUNT, 60, 0, 500, false);
+
+    values[DB_MID] = -10;
+    values[DB_END] = -20;
+    values[ISO_MG] = -8;
+    values[ISO_EG] = -16;
+    values[ISO_OF] = -8;
+    values[BK_MID] = -6;
+    values[BK_END] = -6;
+    values[BK_OPE] = -8;
+    values[P_BIND] = 10;
+    values[P_BADBIND] = 16;
+    values[P_ISL] = 6;
+    values[P_THR] = 8;
+
+    SetVal(P_BIGCHAIN, 25, 0, 50, false);
+    SetVal(P_SMALLCHAIN, 20, 0, 50, false);
+    SetVal(P_CS1, 20, 0, 50, false);
+    SetVal(P_CS2, 15, 0, 50, false);
+    SetVal(P_CSFAIL, 20, 0, 50, false);
+
+    SetVal(PMG2,   1, 0, 300, false);
+    SetVal(PMG3,   1, 0, 300, false);
+    SetVal(PMG4,   5, 0, 300, false);
+    SetVal(PMG5,  15, 0, 300, false);
+    SetVal(PMG6,  30, 0, 300, false);
+    SetVal(PMG7,  60, 0, 300, false);
+    SetVal(PEG2,   5, 0, 300, false);
+    SetVal(PEG3,  10, 0, 300, false);
+    SetVal(PEG4,  20, 0, 300, false);
+    SetVal(PEG5,  40, 0, 300, false);
+    SetVal(PEG6,  70, 0, 300, false);
+    SetVal(PEG7, 120, 0, 300, false);
+
+    SetVal(K_NO_LUFT, -20, -50, 50, false);
+    SetVal(K_CASTLE, 35, 0, 50, false);
+
+    SetVal(W_FWD, 100, -500, 500, false);
+    SetVal(N_FWD, 12, 0, 50, false);
+    SetVal(B_FWD, 12, 0, 50, false);
+    SetVal(R_FWD, 15, 0, 50, false);
+    SetVal(Q_FWD, 16, 0, 50, false);
 }
 
 void cParam::PrintValues() {

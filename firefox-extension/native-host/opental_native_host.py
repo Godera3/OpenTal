@@ -177,7 +177,7 @@ def parse_option(name, value):
             raise ValueError(name + " out of range")
         return str(number)
     if name in COMBO_OPTIONS:
-        if isinstance(value, str) and value in {"tal", "morphy", "capablanca", "fischer", "petrosian", "nimzowitsch"}:
+        if isinstance(value, str) and value in {"tal", "morphy", "capablanca", "fischer", "petrosian", "nimzowitsch", "human"}:
             return value
         raise ValueError("invalid style for " + name)
     raise ValueError("unknown option: " + name)
@@ -427,7 +427,7 @@ class EngineBridge:
         if search_mode not in ("time", "depth"):
             search_mode = self.search_mode
         style = msg.get("style", "tal")
-        if style not in {"tal", "morphy", "capablanca", "fischer", "petrosian", "nimzowitsch"}:
+        if style not in {"tal", "morphy", "capablanca", "fischer", "petrosian", "nimzowitsch", "human"}:
             style = "tal"
 
         if fen == "startpos":
