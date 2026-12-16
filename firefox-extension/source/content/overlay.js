@@ -197,9 +197,10 @@
         </div>
 
         <div class="row human-only">
-          <div class="row-head"><span class="label">Human strength</span><span class="value" id="humanStrengthVal">70%</span></div>
+          <div class="row-head"><span class="label">Human strength</span><span class="value" id="humanStrengthVal">Expert</span></div>
           <input id="humanStrength" type="range" min="0" max="100" step="5">
         </div>
+        <div class="note human-only" id="humanStrengthNote"></div>
 
         <div class="actions">
           <button class="ghost" id="reset" title="Reset defaults">Reset defaults</button>
@@ -403,6 +404,15 @@
     if (note) note.textContent = STYLE_NOTES[settings.style] || '';
   }
 
+  // The strength slider talks like a sparring partner, not a number.
+  function humanStrengthLabel(v) {
+    if (v <= 20) return { name: 'Beginner', desc: 'Hangs pieces, misses tactics, slow to spot danger.' };
+    if (v <= 40) return { name: 'Club player', desc: 'Solid openings, occasional tactical slips.' };
+    if (v <= 60) return { name: 'Strong amateur', desc: 'Good plans, small human inaccuracies.' };
+    if (v <= 80) return { name: 'Expert', desc: 'Sharp and principled, only tiny mistakes.' };
+    return { name: 'Master', desc: 'Near-perfect play, human but relentless.' };
+  }
+
   function syncForm() {
     const isDepth = settings.searchMode === 'depth';
     $('movetime').value = settings.movetime;
@@ -428,7 +438,10 @@
     $('opacity2Val').textContent = settings.lineOpacity2 + '%';
     $('opacity3Val').textContent = settings.lineOpacity3 + '%';
     $('humanStrength').value = settings.humanStrength;
-    $('humanStrengthVal').textContent = settings.humanStrength + '%';
+    const hs = humanStrengthLabel(settings.humanStrength);
+    $('humanStrengthVal').textContent = hs.name;
+    const hsNote = $('humanStrengthNote');
+    if (hsNote) hsNote.textContent = hs.desc;
     $('modeVal').textContent = isDepth ? 'Fixed depth' : 'Time';
     $('modeTime').classList.toggle('active', !isDepth);
     $('modeDepth').classList.toggle('active', isDepth);
