@@ -389,15 +389,28 @@ void ParseGo(POS *p, const char *ptr) {
             end = p->GenerateQuiet(end);
         }
         int move_count = (int)(end - mbuf);
-        int pct = 20 + move_count * 4;               // ~0.5x quiet, ~3x complex
-        if (p->InCheck()) pct += 40;                 // evasions deserve a think
-        if (Abs(Par.human_last_score) > 150) pct += 20; // sharp position
-        pct = Min(pct, 300);
-        pct = pct * (80 + my_random(40)) / 100;      // 0.8x - 1.2x human noise
+        int pct;
+        if (move_count <= 2) {
+            // Forced move: humans play these almost instantly.
+            pct = 15 + my_random(15);
+        } else {
+            pct = 20 + move_count * 4;               // difficulty base
+            if (p->InCheck()) pct += 40;             // evasions deserve a think
+            if (Abs(Par.human_last_score) > 150) pct += 20; // sharp position
+            // Adapt to the fight: defending a bad position takes effort,
+            // a winning position can be played on autopilot.
+            if (Par.human_last_score < -200) pct += 40;
+            else if (Par.human_last_score > 300) pct -= 20;
+            // Every so often a rich position triggers a real long think.
+            if (move_count > 25 && my_random(100) < 15) pct += 200 + my_random(200);
+            pct = Min(pct, 700);
+        }
+        pct = pct * (75 + my_random(50)) / 100;      // 0.75x - 1.25x human noise
         int64_t base = Max(cEngine::msMoveTime, (int64_t)800);
         int64_t t = base * pct / 100;
-        if (t < 50) t = 50;
-        if (t > 8000) t = 8000;                      // never absurdly long
+        if (t < 60) t = 60;
+        // The native host stops waiting at movetime + 8s - never exceed it.
+        if (t > 8000) t = 8000;
         cEngine::msMoveTime = t;
     }
 
