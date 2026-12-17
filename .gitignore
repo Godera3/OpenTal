@@ -34,3 +34,6 @@ opental
 build/
 __pycache__/
 *.pyc
+
+# IDE project metadata (IntelliJ IDEA / PyCharm / CLion)
+.idea/
