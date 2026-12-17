@@ -293,6 +293,11 @@ void ParseGo(POS *p, const char *ptr) {
         } else if (strcmp(token, "movetime") == 0)  {
             ptr = ParseToken(ptr, token, 80);
             cEngine::msMoveTime = atoi(token);
+            // A negative movetime disables the timeout check in CheckTimeout
+            // (it requires msMoveTime >= 0), turning the search into an
+            // effectively infinite depth-64 run. Clamp it so bad input returns
+            // promptly like `movetime 0` instead of hanging.
+            if (cEngine::msMoveTime < 0) cEngine::msMoveTime = 0;
             strict_time = true;
         } else if (strcmp(token, "nodes") == 0)     {
             ptr = ParseToken(ptr, token, 80);
@@ -302,9 +307,15 @@ void ParseGo(POS *p, const char *ptr) {
         } else if (strcmp(token, "wtime") == 0)     {
             ptr = ParseToken(ptr, token, 80);
             wtime = atoi(token);
+            // Explicit negative clock is invalid; clamp so SetMoveTime does not
+            // leave msMoveTime at -1 (which disables the timeout -> infinite
+            // search). Unset wtime stays -1, so bare `go`/`go infinite` are
+            // unaffected (this branch only runs when wtime is supplied).
+            if (wtime < 0) wtime = 0;
         } else if (strcmp(token, "btime") == 0)     {
             ptr = ParseToken(ptr, token, 80);
             btime = atoi(token);
+            if (btime < 0) btime = 0;
         } else if (strcmp(token, "winc") == 0)      {
             ptr = ParseToken(ptr, token, 80);
             winc = atoi(token);
