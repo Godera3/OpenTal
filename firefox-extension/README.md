@@ -6,8 +6,10 @@ evaluation on the page. Bot games for offline training are collected separately
 from Chess.com's read-only PubAPI.
 
 Status: supported on **Linux and macOS** with the native-host installer and
-validation command below. The overlay includes configurable MultiPV lines and
-per-line arrow opacity, automatic reconnect/retry, and cancelled-request handling.
+validation command below. The overlay offers all seven engine personalities
+(Tal, Morphy, Capablanca, Fischer, Petrosian, Nimzowitsch, Human), selectable
+MultiPV lines, per-line arrow opacity, automatic reconnect/retry, and
+cancelled-request handling.
 
 ## Load it
 
@@ -20,9 +22,9 @@ per-line arrow opacity, automatic reconnect/retry, and cancelled-request handlin
 3. Verify the setup: `python3 native-host/install-native-host.py --check`
 4. In Firefox, open `about:debugging#/runtime/this-firefox`, choose
    **Load Temporary Add-on**, and select `source/manifest.json`.
-5. Open a Chess.com bot game or unrated puzzle. The Tal-gold arrow appears as
+5. Open a Chess.com bot game or unrated puzzle. The analysis arrow appears as
    soon as the board is detected. The badge shows `book` for opening-book
-   moves or a centipawn/mate score once the engine is searching.
+   moves or a centipawn/mate score once the engine is searching. Use the gear button to pick a personality, Human strength, search settings, and arrow opacity.
 
 **Lichess.org is supported too** (`https://lichess.org/*`). Same native host,
 same overlay. The board is read from Lichess's chessground DOM. **Lichess's
@@ -79,7 +81,8 @@ board. Full policy quotes and analysis in `documentation/Lichess-Integration.md`
 ## Relationship to the engine
 
 The native host starts the installed `opental` copy with the working directory
-set to its runtime directory: the engine resolves `books/ph-tal2.bin` relative to
-its cwd and prints a `go to ...` debug line at startup. UCI options exposed by
-the current binary: `Hash`, `Threads`, `MultiPV`, `Clear Hash`, `Ponder`,
+set to its runtime directory: the engine resolves its opening book relative to
+its cwd (each `Style` uses its own `books/<name>.bin`) and prints a `go to ...`
+debug line at startup. UCI options exposed by the current binary: `Style`,
+`HumanStrength`, `Hash`, `Threads`, `MultiPV`, `Clear Hash`, `Ponder`,
 `UseBook`, `VerboseBook`, `MainBookFile`, `TimeBuffer`, `TalMode`, `TalRandom`.

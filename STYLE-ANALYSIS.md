@@ -1,5 +1,11 @@
 # Personality Style Analysis — Are the 5 styles real or just labels?
 
+> **Scope note:** this analysis covers the **original five** personalities (Tal,
+> Morphy, Capablanca, Fischer, Petrosian). Two styles were added afterwards —
+> **Nimzowitsch** and **Human** (seven in total) — and the recommendation below
+> to give each style its own opening book has since been implemented as
+> per-player `books/<name>.bin` collections. The measurements here predate both.
+
 ## Short answer
 
 **They are real, but they are much closer to each other than the names

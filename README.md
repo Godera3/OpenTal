@@ -14,22 +14,27 @@ I (the uploader) used the Rodent engine as a base and refined/tuned it to play i
 
 ## "You must take the sacrifice - it's not a gift!" - Mikhail Tal
 
-OpenTal is a UCI-compatible chess engine that plays in the style of Mikhail Tal, the 8th World Chess Champion known as "The Wizard of Riga."
+OpenTal is a UCI-compatible chess engine. Its default personality is Mikhail Tal, the 8th World Chess Champion known as "The Wizard of Riga"; six further selectable personalities are included (see [Personalities](#personalities)).
 
 ## Features
 
-- **Pure Tal Style**: Sacrifices material for initiative, chaotic positions, relentless king attacks
-- **Tal Opening Book**: Uses `ph-tal2.bin` (Tal's actual games)
-- **Aggressive Evaluation**: Ignores material disadvantage when attacking
-- **UCI Compatible**: Works with UCI chess GUIs such as Cute Chess
+- **Seven personalities**: Tal (default), Morphy, Capablanca, Fischer, Petrosian, Nimzowitsch, and "The Human" — chosen with the `Style` UCI option
+- **Per-player opening books**: each classical personality opens from its own `books/<name>.bin` Polyglot collection; Tal also keeps his annotated `ph-tal2.bin`
+- **Pure Tal Style**: the default sacrifices material for initiative, chaotic positions, relentless king attacks
+- **Aggressive Evaluation**: ignores material disadvantage when attacking
+- **Human mode**: difficulty-aware `HumanStrength` (0-100), a human-plausible clock, and a fresh repertoire every game
+- **UCI Compatible**: works with UCI chess GUIs such as Cute Chess
+- **Firefox extension**: a board-analysis overlay for Chess.com bot games/unrated puzzles and Lichess (see `firefox-extension/`)
 
 ## Engine Parameters
 
-- `TalMode`: true (default) - Pure Tal style (always ON)
-- `TalRandom`: false (default) - Unpredictable, non-deterministic play
-- `UseBook`: true (default) - Uses Tal's opening book
+Key options (the full list is in [UCI Options](#uci-options)):
+
+- `Style`: personality — `tal` (default), `morphy`, `capablanca`, `fischer`, `petrosian`, `nimzowitsch`, `human`
+- `HumanStrength`: 0-100 (default 70) — affects the `human` personality only
+- `UseBook`: true (default) — opening book; each style uses its own book
 - `Threads`: 1-8 (default 1)
-- `Hash`: 16-4096 MB (default 128)
+- `Hash`: 1-4096 MB (default 128)
 
 ## Supported platforms
 
@@ -64,9 +69,25 @@ For a portable Apple Silicon build, use `make PORTABLE=1`; the Makefile avoids x
 `python3 firefox-extension/native-host/install-native-host.py --install` so Firefox
 uses the new binary instead of the previously installed copy.
 
-## Playing Style
+## Personalities
 
-This engine embodies Mikhail Tal's famous style:
+Select with the `Style` UCI option (or the overlay's Style dropdown):
+
+| Style | Description |
+|-------|-------------|
+| `tal` (default) | Gives up material for the attack, picks the wildest line, never plays safe |
+| `morphy` | Gambits and open centers, develops at full speed, attacks with every piece |
+| `capablanca` | Avoids chaos, trades down, wins quiet endgames from tiny edges |
+| `fischer` | 1.e4 and the sharpest main lines, calculates concretely, fights to the last pawn |
+| `petrosian` | Kills your counterplay before it starts, defends coldly, strikes only when safe |
+| `nimzowitsch` | Hypermodern: blockades your pawns, controls the center from afar, attacks only once you are tied up |
+| `human` | Club-night intuition: small mistakes, mood swings, a human clock, and a new repertoire every game |
+
+Each classical personality opens from its own Polyglot book (`books/<name>.bin`), and `human` samples a repertoire per game. `STYLE-ANALYSIS.md` documents how the styles were measured.
+
+## Playing Style (default: Tal)
+
+The default `tal` personality embodies Mikhail Tal's famous style:
 
 - **Sacrifice-happy**: Will gladly give up material for attacking chances
 - **King hunter**: Pieces aggressively target the enemy king
@@ -77,14 +98,21 @@ This engine embodies Mikhail Tal's famous style:
 
 ## UCI Options
 
-| Option | Default | Description |
-|--------|---------|-------------|
-| `TalMode` | true | Pure Mikhail Tal style (always ON in this edition) |
-| `TalRandom` | false | Widen attacking preference and add bounded random jitter to root moves (unpredictable play) |
-| `UseBook` | true | Use Tal's opening book (`ph-tal2.bin`) |
-| `Hash` | 128 | Hash table size in MB |
-| `Threads` | 1 | Number of search threads |
-| `MainBookFile` | ph-tal2.bin | Opening book file |
+| Option | Default | Range | Description |
+|--------|---------|-------|-------------|
+| `Style` | tal | tal / morphy / capablanca / fischer / petrosian / nimzowitsch / human | Personality; also selects that player's opening book |
+| `HumanStrength` | 70 | 0-100 | Strength for the `human` personality only |
+| `Hash` | 128 | 1-4096 | Hash table size in MB |
+| `Threads` | 1 | 1-8 | Number of search threads |
+| `MultiPV` | 1 | 1-12 | Principal variations to search |
+| `UseBook` | true | — | Use the opening book |
+| `VerboseBook` | false | — | Print book move choices |
+| `MainBookFile` | ph-tal2.bin | — | Opening book file (overridden per style) |
+| `TimeBuffer` | 50 | 0-1000 | Milliseconds shaved off the clock |
+| `Ponder` | true | — | Ponder while the opponent thinks |
+| `TalMode` | true | — | Pure Mikhail Tal style (always ON in this edition) |
+| `TalRandom` | false | — | Bounded random jitter to root moves (unpredictable play) |
+| `Clear Hash` | — | — | Button: clear the hash table |
 
 ## Example Games
 
