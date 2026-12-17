@@ -1000,7 +1000,7 @@ void cEngine::DisplayPv(int multipv, int score, int *pv) {
 
 void CheckTimeout() {
 
-	char command[80];
+	char command[4096]; // enlarged from 80 so a long mid-search command buffered below is not truncated
 
 	if (InputAvailable()) {
 		ReadLine(command, sizeof(command));
@@ -1016,6 +1016,12 @@ void CheckTimeout() {
 		}
 		else if (strcmp(command, "ponderhit") == 0)
 			Glob.pondering = false;
+		else
+			// Not a search-control command: buffer it for the main UCI loop to
+			// handle after the search instead of dropping it. Previously an
+			// isready sent mid-search was consumed here and lost, so the GUI
+			// never received its readyok. stop/quit/ponderhit are unaffected.
+			QueuePendingCommand(command);
 	}
 
 	if (!Glob.pondering && cEngine::msMoveTime >= 0 && GetMS() - cEngine::msStartTime >= cEngine::msMoveTime)
