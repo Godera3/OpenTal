@@ -871,6 +871,11 @@ void ExtractMove(int *pv);
 int64_t GetMS();
 U64 GetNps(int elapsed);
 bool InputAvailable();
+// Commands read by CheckTimeout mid-search that are not stop/quit/ponderhit
+// are buffered here and processed by the main UCI loop after the search,
+// instead of being dropped (which lost e.g. an isready and its readyok).
+void QueuePendingCommand(const char* command);
+bool PopPendingCommand(char* buffer, int bufferSize);
 char *MoveToStr(int move); // returns internal static string. not thread safe!!!
 void MoveToStr(int move, char *move_str);
 void ParseGo(POS *p, const char *ptr);

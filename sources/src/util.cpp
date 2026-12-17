@@ -19,6 +19,9 @@ If not, see <http://www.gnu.org/licenses/>.
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <deque>
+#include <string>
+#include <mutex>
 
 #if defined(_WIN32) || defined(_WIN64)
     #include <windows.h>
@@ -70,6 +73,34 @@ bool InputAvailable() {
     select(STDIN_FILENO + 1, &readfds, NULL, NULL, &tv);
     return FD_ISSET(STDIN_FILENO, &readfds);
 #endif
+}
+
+// Thread-safe buffer of commands that CheckTimeout reads mid-search but does
+// not handle itself (anything other than stop/quit/ponderhit). The timer or
+// search thread queues them; the main UCI loop drains the buffer after the
+// search finishes. Producers are joined before the consumer drains, so the
+// mutex is only defensive.
+static std::deque<std::string> g_pendingCommands;
+static std::mutex g_pendingCommandsMutex;
+
+void QueuePendingCommand(const char* command) {
+    std::lock_guard<std::mutex> lock(g_pendingCommandsMutex);
+    g_pendingCommands.push_back(std::string(command));
+}
+
+bool PopPendingCommand(char* buffer, int bufferSize) {
+    std::lock_guard<std::mutex> lock(g_pendingCommandsMutex);
+    if (g_pendingCommands.empty())
+        return false;
+    std::string cmd = g_pendingCommands.front();
+    g_pendingCommands.pop_front();
+    int len = (int)cmd.size();
+    if (len >= bufferSize)
+        len = bufferSize - 1;
+    if (len > 0)
+        memcpy(buffer, cmd.c_str(), len);
+    buffer[len] = '\0';
+    return true;
 }
 
 int64_t GetMS() {

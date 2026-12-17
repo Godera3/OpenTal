@@ -67,7 +67,10 @@ void UciLoop() {
     p->SetPosition(START_POS);
     Trans.AllocTrans(128);
     for (;;) {
-        ReadLine(command, sizeof(command));
+        // Drain any commands the timer/search thread buffered mid-search
+        // before blocking on stdin; otherwise they would never be processed.
+        if (!PopPendingCommand(command, sizeof(command)))
+            ReadLine(command, sizeof(command));
         ptr = ParseToken(command, token, 80);
 
         if (strcmp(token, "uci") == 0)               {
