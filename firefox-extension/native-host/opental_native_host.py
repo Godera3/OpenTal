@@ -91,16 +91,28 @@ def log_event(message):
         pass
 
 
+# Distinct end-of-stream sentinel. JSON `null` also parses to None, so None
+# can no longer double as the EOF signal (that made a `null` message quit the
+# host). recv() returns _EOF only for a real closed/short stdin.
+_EOF = object()
+
+
+class MessageTooLarge(ValueError):
+    """Raised when the length prefix is invalid. The payload was NOT consumed,
+    so the byte stream can no longer be trusted; the host must exit rather than
+    continue and desynchronise."""
+
+
 def recv():
     header = sys.stdin.buffer.read(4)
     if not header:
-        return None
+        return _EOF
     (length,) = struct.unpack("<I", header)
     if length <= 0 or length > 1024 * 1024:
-        raise ValueError("native message too large")
+        raise MessageTooLarge("native message too large or invalid length")
     payload = sys.stdin.buffer.read(length)
     if len(payload) != length:
-        return None
+        return _EOF
     return json.loads(payload.decode("utf-8"))
 
 
@@ -638,13 +650,28 @@ def main():
     while True:
         try:
             msg = recv()
+        except MessageTooLarge as exc:
+            # Invalid length prefix: the payload was not consumed, so the
+            # stream is desynchronised. Exit cleanly (with a reason) instead of
+            # continuing to return misaligned responses; Firefox restarts the
+            # host and the extension reconnects.
+            log_event("fatal: " + str(exc))
+            send({"type": "fatal", "message": str(exc)})
+            break
         except Exception as exc:
             log_event("bad native message: " + str(exc))
             send({"type": "error", "message": "bad native message: " + str(exc)})
             continue
-        if msg is None:
+        if msg is _EOF:
             log_event("stdin closed")
             break
+        if not isinstance(msg, dict):
+            # Valid JSON that is not an object (list/string/number/boolean/null)
+            # is not a request we can answer. Ignore it instead of calling
+            # msg.get() below, which would raise AttributeError and crash the
+            # host (rc=1).
+            log_event("ignoring non-object native message: " + repr(msg)[:80])
+            continue
         kind = msg.get("type")
         if kind != "ping":
             log_event("received " + str(kind))
