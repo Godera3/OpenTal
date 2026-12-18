@@ -8,8 +8,8 @@ from Chess.com's read-only PubAPI.
 Status: supported on **Linux and macOS** with the native-host installer and
 validation command below. The overlay offers all seven engine personalities
 (Tal, Morphy, Capablanca, Fischer, Petrosian, Nimzowitsch, Human), selectable
-MultiPV lines, per-line arrow opacity, automatic reconnect/retry, and
-cancelled-request handling.
+MultiPV lines, per-line arrow opacity (also adjustable from the keyboard),
+automatic reconnect/retry, and cancelled-request handling.
 
 ## Load it
 
@@ -40,6 +40,31 @@ analysis board. Technically verified end-to-end on `lichess.org/analysis`.
 
 Temporary add-ons are removed when Firefox closes; this is deliberate while
 the project is unfinished.
+
+## Keyboard shortcuts
+
+Active whenever the overlay is up (a board was detected); a small toast over
+the board shows the new value. Keys are matched on the physical key
+(`event.code`), so layout characters cannot break them, and handled
+combinations are consumed — they never reach the site's own handlers (e.g.
+Lichess arrow-key navigation). Ctrl/Cmd combinations and keys typed into text
+fields are always left alone.
+
+| Keys | Action |
+|------|--------|
+| `Alt+↑` / `Alt+↓` | Human strength (level) −5 / +5, range 0–100 |
+| `Alt+Shift+↑` / `Alt+Shift+↓` | Opacity of the selected arrow line −5 / +5, range 0–100; arrows redraw immediately |
+| `Alt+1` / `Alt+2` / `Alt+3` | Choose which PV line the opacity keys edit (default PV1) |
+
+Notes:
+
+- The strength keys drive the same **Human strength** setting as the panel
+  slider. It only affects play when the style is *The Human*; the toast says
+  so when it does not.
+- If the selected line is not currently drawn (Lines below the target), the
+  toast reminds you to raise **Lines**; the setting still applies once it is.
+- `Alt+←` / `Alt+→` are deliberately unused: Linux Firefox binds them to
+  back/forward, so the overlay would silently lose those keys there.
 
 ## Decisions made 2026-11-20
 
