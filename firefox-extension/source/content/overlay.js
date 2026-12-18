@@ -113,6 +113,18 @@
         background: transparent; color: #ffd166; flex: 1;
       }
       .status { margin-top: 8px; min-height: 14px; font: 500 11px/1.3 system-ui, sans-serif; color: rgba(243,239,230,0.7); }
+      .toast {
+        position: absolute; top: 10px; left: 50%;
+        transform: translateX(-50%) translateY(-6px);
+        padding: 6px 12px; border-radius: 999px;
+        background: rgba(10, 10, 14, 0.88); color: #ffd166;
+        border: 1px solid rgba(255, 209, 102, 0.28);
+        font: 600 12px/1.2 system-ui, sans-serif; white-space: nowrap;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+        opacity: 0; transition: opacity .18s ease, transform .18s ease;
+        pointer-events: none;
+      }
+      .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
     </style>
     <div class="wrap">
       <svg class="board" viewBox="0 0 8 8" preserveAspectRatio="none">
@@ -207,6 +219,7 @@
         </div>
         <div class="status" id="status"></div>
       </div>
+      <div class="toast" id="toast"></div>
     </div>`;
 
   const OPENINGS = {
@@ -345,6 +358,8 @@
   let lastPlayer = null; // 'w' or 'b' only when explicitly detected
   let lastFen = null;
   let lastAnalysis = null;
+  let opacityTarget = 1; // which PV line the opacity shortcut edits (Alt+1/2/3)
+  let toastTimer = null;
 
   function ensureHost() {
     if (host && host.isConnected && shadow) return;
@@ -906,6 +921,99 @@
     clear();
     requestAnalysis(state);
   });
+
+  // ---- Keyboard shortcuts -------------------------------------------------
+  // Alt+Up / Alt+Down        human strength (level) -5 / +5, range 0-100
+  // Alt+Shift+Up / Down      opacity of the selected arrow line -5 / +5
+  // Alt+1 / Alt+2 / Alt+3    choose which line the opacity keys edit
+  //
+  // Matched on event.code so OS layout characters cannot break them (on macOS
+  // Option+digit types characters like ... instead of 1/2/3). Only active
+  // while the overlay is up (a board was detected). Handled combinations are
+  // consumed with preventDefault + stopPropagation so site keys (lichess
+  // arrow-key navigation, ...) never see them. Ctrl/Cmd combinations and
+  // typing in text fields are always left alone. Alt+Left/Right is
+  // deliberately unused: Linux Firefox binds it to back/forward, so the
+  // overlay would silently lose those keys there.
+
+  const TEXT_INPUT_TYPES = ['text', 'search', 'url', 'email', 'tel', 'password', 'number'];
+
+  function isEditableTarget(target) {
+    if (!target) return false;
+    if (target.isContentEditable) return true;
+    const tag = (target.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag === 'INPUT') return TEXT_INPUT_TYPES.indexOf((target.type || '').toLowerCase()) !== -1;
+    return false;
+  }
+
+  function showToast(text) {
+    if (!shadow) return;
+    const node = $('toast');
+    if (!node) return;
+    node.textContent = text;
+    node.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastTimer = null;
+      node.classList.remove('show');
+    }, 1400);
+  }
+
+  function onOverlayKeydown(event) {
+    if (!event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!host || !host.isConnected || !shadow) return;
+    if (isEditableTarget(event.target)) return;
+    const code = event.code || '';
+    const isUp = code === 'ArrowUp';
+    const isDown = code === 'ArrowDown';
+    const isLine = code === 'Digit1' || code === 'Digit2' || code === 'Digit3';
+    if (!isUp && !isDown && !isLine) return;
+
+    // This combination belongs to the overlay - consume it fully.
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (isLine) {
+      opacityTarget = Number(code.charAt(code.length - 1));
+      const drawn = Number(settings.multiPv) || 1;
+      showToast('Arrow opacity target: PV' + opacityTarget +
+        (opacityTarget > drawn ? ' · raise Lines to show it' : ''));
+      return;
+    }
+
+    const direction = isUp ? 1 : -1;
+
+    if (event.shiftKey) {
+      const key = 'lineOpacity' + opacityTarget;
+      const current = Number(settings[key]);
+      const base = Number.isFinite(current) ? current : 100;
+      const next = Math.max(0, Math.min(100, base + direction * 5));
+      if (next === base) {
+        showToast('PV' + opacityTarget + ' opacity already ' + base + '%' + (direction > 0 ? ' (max)' : ' (min)'));
+        return;
+      }
+      queueAutoSave({ [key]: next }, 400);
+      // Redraw the arrows at the new opacity immediately; saving and
+      // re-analysis follow after the debounce, but the eye wants feedback now.
+      if (lastAnalysis) draw(lastAnalysis);
+      showToast('PV' + opacityTarget + ' opacity: ' + next + '%');
+      return;
+    }
+
+    const current = Number(settings.humanStrength);
+    const base = Number.isFinite(current) ? current : DEFAULT_SETTINGS.humanStrength;
+    const next = Math.max(0, Math.min(100, base + direction * 5));
+    if (next === base) {
+      showToast('Strength already ' + base + (direction > 0 ? ' (max)' : ' (min)'));
+      return;
+    }
+    queueAutoSave({ humanStrength: next }, 400);
+    const styleNote = settings.style === 'human' ? '' : ' · used by The Human style';
+    showToast('Strength: ' + humanStrengthLabel(next).name + ' · ' + next + styleNote);
+  }
+
+  window.addEventListener('keydown', onOverlayKeydown, true);
 
   window.addEventListener('resize', schedulePlace);
   window.addEventListener('scroll', schedulePlace, true);
