@@ -921,6 +921,7 @@ void TrollSearchDone(int bestScore);      // blunder detection, mate/result dete
 void TrollBookUsed(POS *p, int move);     // record a book move as ours + update the watched position
 bool TrollBookRetired(POS *p);            // brain says this book line lost too many times
 void TrollQuitSave();                     // finalize the open game on quit
+void TrollCommand(const char *args);      // "troll context|player|gameover ..." from the GUI bridge
 
 extern const int tp_value[7];
 extern const int ph_value[7];

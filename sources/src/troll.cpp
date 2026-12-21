@@ -93,6 +93,17 @@ int last_from = -1, last_to = -1, last_tp = -1;  // our last move, for rewind de
 U64 book_keys[64];
 int book_keys_n = 0;
 
+// --- extension (GUI bridge) context, set by the "troll" UCI command ---
+// The Firefox extension tells the engine what the page actually is: a puzzle
+// (never a game - do not track), a live game, the human's colour, and the
+// official result when the site says the game is over (resignation, draw,
+// timeout, or the banner mate). None of that is visible from positions alone.
+int  troll_context = 0;    // 0 = track games (default), 1 = puzzle (do not track)
+int  human_side = -1;      // the human player's colour, -1 until the bridge says
+bool extension_mode = false; // true once any troll command arrived: the GUI, not
+                             // the engine, owns game results, so mate scores found
+                             // mid-analysis must NOT finalise the game early.
+
 // --- bait marks: pieces we offered, waiting to be taken ---
 struct BaitMark { int sq; int pc; };
 BaitMark bait[3];
@@ -281,9 +292,14 @@ void SqToStr(int sq, char *out) {
 }
 
 bool PositionsEqual(const POS *a, const POS *b) {
+    // Compare pieces + side only, matching OneMoveDiff's basis. Castling
+    // rights and the en-passant square are NOT compared: in real play both
+    // only ever change alongside a piece move, and GUIs disagree about ep
+    // (the DOM board cannot reconstruct it and reports "-") while the engine
+    // computes it. Comparing ep here turned "same position, different ep
+    // reporting" into a false position jump, which finalized the game early
+    // and shredded it into fragments.
     if (a->mSide != b->mSide)   return false;
-    if (a->mCFlags != b->mCFlags) return false;
-    if (a->mEpSq != b->mEpSq)   return false;
     for (int i = 0; i < 64; i++)
         if (a->mPc[i] != b->mPc[i]) return false;
     return true;
@@ -488,6 +504,21 @@ void ResetGameTracking() {
     Par.draw_score = (Par.troll_mood == 2) ? -25 : -15;
 }
 
+// Whose game is this, from the archive's point of view? The human's colour
+// when the bridge reported one, otherwise the side the engine tracks.
+int ArchiveSide() {
+    return human_side >= 0 ? human_side : my_side;
+}
+
+// Map a winner colour (WC/BC) or draw (2) to the archived W/L/D result,
+// expressed from ArchiveSide()'s perspective.
+int ResultFromWinner(int winner) {
+    if (winner == 2) return 0;             // draw
+    int as = ArchiveSide();
+    if (as < 0) return 2;                  // nobody knows whose game this was
+    return (winner == as) ? 1 : -1;
+}
+
 // Serialize a position to FEN so an archived game can be replayed from where
 // tracking started. Halfmove/fullmove clocks are not tracked by the engine,
 // so they are written as placeholders; everything a replay needs is real.
@@ -539,7 +570,11 @@ void PosToFen(const POS *p, char *out) {
 // yet, pin the start FEN to the position the move came from. The init and
 // boundary paths set the anchor up front, but a game that resumes after a
 // mate-finalize reset has none - without this its archive line is unplayable.
+// This is the single choke point every recorded move passes through (observe,
+// the engine's own choice, and book moves), so the puzzle gate lives here:
+// while the page is a puzzle, nothing is tracked no matter which path calls.
 void AppendGameMove(const char *s, int len, const POS *before) {
+    if (troll_context == 1) return;  // puzzle: never a game
     if (game_plies == 0 && game_start_fen[0] == 0 && before)
         PosToFen(before, game_start_fen);
     AppendMoveStr(s, len);
@@ -553,7 +588,8 @@ void AppendGameLine() {
     FILE *f = fopen(path, "a");
     if (!f) return;
     char res = game_result == 1 ? 'W' : (game_result == -1 ? 'L' : (game_result == 0 ? 'D' : 'U'));
-    char side = my_side == WC ? 'w' : (my_side == BC ? 'b' : '?');
+    int  as  = ArchiveSide();
+    char side = as == WC ? 'w' : (as == BC ? 'b' : '?');
     // Trailing start FEN: games tracked from a mid-game board need their
     // anchor, or the moves are unplayable. Empty for games from the start.
     fprintf(f, "G|%lld|%c|%c|%d|%s|%s\n", (long long)time(nullptr), side, res,
@@ -638,7 +674,16 @@ void ClassifyOpponentMove(const MoveDiff &d, const POS *after) {
 
 // ---------------------------------------------------------------- public API
 
+// Save an in-progress game when the engine exits by any route that runs
+// atexit handlers: the quit command, the goodbye path, and stdin EOF (the
+// native host died, e.g. Firefox closed). Without this a game interrupted by
+// shutdown was silently dropped from the archive.
+static void TrollAtExit() {
+    if (Par.style_id == STYLE_TROLL) TrollQuitSave();
+}
+
 void TrollBrainInit() {
+    atexit(TrollAtExit);
 #if TROLL_PERSIST
     const char *env = getenv("OPENTAL_TROLL_DIR");
     if (env && *env) {
@@ -662,6 +707,10 @@ void TrollBrainInit() {
 }
 
 void TrollObservePosition(POS *p) {
+
+    // Puzzles are tactics, not games: never track or archive them. The bridge
+    // flips this back to 0 when a real game page appears.
+    if (troll_context == 1) return;
 
     if (!watch_valid) {
         // First position this engine sees for the current game.
@@ -843,9 +892,17 @@ void TrollSearchDone(int bestScore) {
     Par.troll_score_valid = 1;
     if (Par.troll_punish > 0) Par.troll_punish--;
 
-    // A mate score is the only result the engine can truly know.
-    if (bestScore > MAX_EVAL)       { game_result = 1;  FinalizeGame(); }
-    else if (bestScore < -MAX_EVAL) { game_result = -1; FinalizeGame(); }
+    // A mate score is the only result the engine can truly know - but only
+    // when the engine is the player. In extension mode it is an analyst: a
+    // forced-mate score means "this side is winning forcibly", not "the game
+    // is over", so finalising here would shred a live game. The site's
+    // game-over event (resignation, draw, timeout, banner mate) owns the
+    // result in that mode.
+    if (!extension_mode) {
+        eColor opp = (my_side == WC) ? BC : WC;
+        if (bestScore > MAX_EVAL)       { game_result = ResultFromWinner(my_side); FinalizeGame(); }
+        else if (bestScore < -MAX_EVAL) { game_result = ResultFromWinner(opp);     FinalizeGame(); }
+    }
 }
 
 void TrollBookUsed(POS *p, int move) {
@@ -873,4 +930,41 @@ bool TrollBookRetired(POS *p) {
 
 void TrollQuitSave() {
     FinalizeGame();
+}
+
+// Finalise the tracked game with a result the site reported (resignation,
+// draw, timeout, or the banner checkmate). winner: WC, BC, or 2 for draw.
+static void TrollGameOver(int winner) {
+    if (troll_context == 1) return;             // a puzzle ending is not a game
+    if (!game_open || game_plies == 0) return;  // nothing tracked to close
+    game_result = ResultFromWinner(winner);
+    FinalizeGame();
+}
+
+// Handler for the custom "troll" UCI command the native host forwards:
+//   troll context puzzle|game|unknown   - what the page actually is
+//   troll player w|b|none               - the human's colour
+//   troll gameover w|b|draw             - the site's official result
+// Any of these puts the engine in extension mode: the GUI, not the engine,
+// owns game results from then on.
+void TrollCommand(const char *args) {
+    extension_mode = true;
+    char token[80];
+    const char *ptr = ParseToken(args, token, 80);
+    if (!strcmp(token, "context")) {
+        ParseToken(ptr, token, 80);
+        if (!strcmp(token, "puzzle"))      troll_context = 1;
+        else if (!strcmp(token, "game")) { troll_context = 0; watch_valid = false; }
+        else                                troll_context = 0;  // unknown -> track
+    } else if (!strcmp(token, "player")) {
+        ParseToken(ptr, token, 80);
+        if (!strcmp(token, "w"))      human_side = WC;
+        else if (!strcmp(token, "b")) human_side = BC;
+        else                          human_side = -1;
+    } else if (!strcmp(token, "gameover")) {
+        ParseToken(ptr, token, 80);
+        if (!strcmp(token, "w"))         TrollGameOver(WC);
+        else if (!strcmp(token, "b"))    TrollGameOver(BC);
+        else if (!strcmp(token, "draw")) TrollGameOver(2);
+    }
 }

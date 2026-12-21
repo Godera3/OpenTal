@@ -95,6 +95,10 @@ void UciLoop() {
             ParseSetoption(ptr);
         } else if (strcmp(token, "so") == 0)         {
             ParseSetoption(ptr);
+        } else if (strcmp(token, "troll") == 0)      {
+            // Custom channel for the Firefox bridge: page context, the human's
+            // colour, and the site's official game-over result.
+            TrollCommand(ptr);
         } else if (strcmp(token, "position") == 0)   {
             p->ParsePosition(ptr);
         } else if (strcmp(token, "go") == 0)         {
