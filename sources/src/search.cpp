@@ -204,7 +204,14 @@ void cEngine::MultiPv(POS * p, int * pv) {
 		}
 	}
 	else {
-		if (Par.style_id == STYLE_HUMAN && !Glob.abort_search) {
+		if (Par.style_id == STYLE_HUMAN) {
+			// No abort_search guard here, same reasoning as the Troll below:
+			// `go movetime` sets abort_search when the clock runs out, which
+			// is the normal completion path. Guarding on it left the Human
+			// playing the raw bestmove in every timed search - including the
+			// extension's - so its mistake simulator never ran where it was
+			// used. The aborted-Widen fix above keeps val[]/line[] consistent
+			// whenever this does run.
 			bestPv = HumanLineChoice(val, bestPv, bestScore);
 			// Mood: a big swing changes the next move's accuracy. Blunders
 			// make the Human careful, windfalls make it relax.
