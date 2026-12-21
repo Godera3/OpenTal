@@ -18,11 +18,12 @@ OpenTal is a UCI-compatible chess engine. Its default personality is Mikhail Tal
 
 ## Features
 
-- **Seven personalities**: Tal (default), Morphy, Capablanca, Fischer, Petrosian, Nimzowitsch, and "The Human" — chosen with the `Style` UCI option
+- **Eight personalities**: Tal (default), Morphy, Capablanca, Fischer, Petrosian, Nimzowitsch, "The Human", and the "Troll" — chosen with the `Style` UCI option
 - **Per-player opening books**: each classical personality opens from its own `books/<name>.bin` Polyglot collection; Tal also keeps his annotated `ph-tal2.bin`
 - **Pure Tal Style**: the default sacrifices material for initiative, chaotic positions, relentless king attacks
 - **Aggressive Evaluation**: ignores material disadvantage when attacking
 - **Human mode**: difficulty-aware `HumanStrength` (0-100), a human-plausible clock, and a fresh repertoire every game
+- **Troll mode**: sound engine, malicious preferences — baits you, refuses to simplify, opens with the Grob, learns your habits mid-game, taunts your blunders, and remembers which openings lost (see `sources/src/troll.cpp`)
 - **UCI Compatible**: works with UCI chess GUIs such as Cute Chess
 - **Firefox extension**: a board-analysis overlay for Chess.com bot games/unrated puzzles and Lichess (see `firefox-extension/`)
 
@@ -30,8 +31,9 @@ OpenTal is a UCI-compatible chess engine. Its default personality is Mikhail Tal
 
 Key options (the full list is in [UCI Options](#uci-options)):
 
-- `Style`: personality — `tal` (default), `morphy`, `capablanca`, `fischer`, `petrosian`, `nimzowitsch`, `human`
+- `Style`: personality — `tal` (default), `morphy`, `capablanca`, `fischer`, `petrosian`, `nimzowitsch`, `human`, `troll`
 - `HumanStrength`: 0-100 (default 70) — affects the `human` personality only
+- `TrollTalk`: true (default) — taunts on triggers; affects the `troll` personality only
 - `UseBook`: true (default) — opening book; each style uses its own book
 - `Threads`: 1-8 (default 1)
 - `Hash`: 1-4096 MB (default 128)
@@ -82,8 +84,9 @@ Select with the `Style` UCI option (or the overlay's Style dropdown):
 | `petrosian` | Kills your counterplay before it starts, defends coldly, strikes only when safe |
 | `nimzowitsch` | Hypermodern: blockades your pawns, controls the center from afar, attacks only once you are tied up |
 | `human` | Club-night intuition: small mistakes, mood swings, a human clock, and a new repertoire every game |
+| `troll` | Sound engine with malicious preferences: baits, never simplifies, opens with the Grob/Danish/Jerome, learns your habits, taunts your blunders |
 
-Each classical personality opens from its own Polyglot book (`books/<name>.bin`), and `human` samples a repertoire per game. `STYLE-ANALYSIS.md` documents how the styles were measured.
+Each classical personality opens from its own Polyglot book (`books/<name>.bin`), `human` samples a repertoire per game, and `troll` opens from `books/troll.bin` — a curated dubious repertoire (Grob, Barnes, Danish, Vienna, Jerome, 1...g5, 1...f5, Englund), every line oracle-verified so the book is chaotic without being suicide (`books/build_troll_book.py`). `STYLE-ANALYSIS.md` documents how the styles were measured.
 
 ## Playing Style (default: Tal)
 
@@ -100,8 +103,9 @@ The default `tal` personality embodies Mikhail Tal's famous style:
 
 | Option | Default | Range | Description |
 |--------|---------|-------|-------------|
-| `Style` | tal | tal / morphy / capablanca / fischer / petrosian / nimzowitsch / human | Personality; also selects that player's opening book |
+| `Style` | tal | tal / morphy / capablanca / fischer / petrosian / nimzowitsch / human / troll | Personality; also selects that player's opening book |
 | `HumanStrength` | 70 | 0-100 | Strength for the `human` personality only |
+| `TrollTalk` | true | — | Taunt on triggers (bait taken, blunder, flashy move, game end); `troll` personality only |
 | `Hash` | 128 | 1-4096 | Hash table size in MB |
 | `Threads` | 1 | 1-8 | Number of search threads |
 | `MultiPV` | 1 | 1-12 | Principal variations to search |

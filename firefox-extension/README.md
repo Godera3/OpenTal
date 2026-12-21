@@ -6,8 +6,8 @@ evaluation on the page. Bot games for offline training are collected separately
 from Chess.com's read-only PubAPI.
 
 Status: supported on **Linux and macOS** with the native-host installer and
-validation command below. The overlay offers all seven engine personalities
-(Tal, Morphy, Capablanca, Fischer, Petrosian, Nimzowitsch, Human), selectable
+validation command below. The overlay offers all eight engine personalities
+(Tal, Morphy, Capablanca, Fischer, Petrosian, Nimzowitsch, Human, Troll), selectable
 MultiPV lines, per-line arrow opacity (also adjustable from the keyboard),
 automatic reconnect/retry, and cancelled-request handling.
 
@@ -24,7 +24,7 @@ automatic reconnect/retry, and cancelled-request handling.
    **Load Temporary Add-on**, and select `source/manifest.json`.
 5. Open a Chess.com bot game or unrated puzzle. The analysis arrow appears as
    soon as the board is detected. The badge shows `book` for opening-book
-   moves or a centipawn/mate score once the engine is searching. Use the gear button to pick a personality, Human strength, search settings, and arrow opacity.
+   moves or a centipawn/mate score once the engine is searching. Use the gear button to pick a personality, Human strength, Troll talk, search settings, and arrow opacity.
 
 **Lichess.org is supported too** (`https://lichess.org/*`). Same native host,
 same overlay. The board is read from Lichess's chessground DOM. **Lichess's
@@ -109,5 +109,6 @@ The native host starts the installed `opental` copy with the working directory
 set to its runtime directory: the engine resolves its opening book relative to
 its cwd (each `Style` uses its own `books/<name>.bin`) and prints a `go to ...`
 debug line at startup. UCI options exposed by the current binary: `Style`,
-`HumanStrength`, `Hash`, `Threads`, `MultiPV`, `Clear Hash`, `Ponder`,
-`UseBook`, `VerboseBook`, `MainBookFile`, `TimeBuffer`, `TalMode`, `TalRandom`.
+`HumanStrength`, `TrollTalk`, `Hash`, `Threads`, `MultiPV`, `Clear Hash`,
+`Ponder`, `UseBook`, `VerboseBook`, `MainBookFile`, `TimeBuffer`, `TalMode`,
+`TalRandom`.

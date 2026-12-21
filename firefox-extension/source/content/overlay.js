@@ -17,7 +17,8 @@
     talRandom: false,
     ponder: true,
     style: 'tal',
-    humanStrength: 70
+    humanStrength: 70,
+    trollTalk: true
   };
 
   const MARKUP = `
@@ -101,6 +102,7 @@
       }
       .toggle input { accent-color: #ffd166; margin: 0; }
       .toggle.tal-only.hidden { display: none; }
+      .toggle.troll-only.hidden { display: none; }
       .note {
         font: 500 11px/1.4 system-ui, sans-serif; color: rgba(243,239,230,0.55);
         margin: -4px 0 12px;
@@ -191,6 +193,7 @@
           <label class="toggle"><input id="useBook" type="checkbox">Opening book</label>
           <label class="toggle tal-only"><input id="talMode" type="checkbox">Tal mode</label>
           <label class="toggle tal-only"><input id="talRandom" type="checkbox">Tal randomness</label>
+          <label class="toggle troll-only"><input id="trollTalk" type="checkbox">Troll talk</label>
           <label class="toggle"><input id="ponder" type="checkbox">Ponder</label>
         </div>
         <div class="note" id="styleNote"></div>
@@ -205,6 +208,7 @@
             <option value="petrosian">Tigran Petrosian — kills your counterplay before it starts, defends coldly, strikes only when safe</option>
             <option value="nimzowitsch">Aaron Nimzowitsch — hypermodern: blockades your pawns, controls the center from afar, attacks only once you are tied up</option>
             <option value="human">The Human — club-night intuition: small mistakes, mood swings, human clock, a new repertoire every game</option>
+            <option value="troll">Troll — plays the annoying line on purpose: baits you, refuses to simplify, opens with the Grob, and comments on your blunders</option>
           </select>
         </div>
 
@@ -400,7 +404,8 @@
     morphy: 'Tal mode and Tal randomness are hidden - they only apply to the Tal personality.',
     capablanca: 'Tal mode and Tal randomness are hidden - they only apply to the Tal personality.',
     fischer: 'Tal mode and Tal randomness are hidden - they only apply to the Tal personality.',
-    petrosian: 'Tal mode and Tal randomness are hidden - they only apply to the Tal personality.'
+    petrosian: 'Tal mode and Tal randomness are hidden - they only apply to the Tal personality.',
+    troll: 'The Troll taunts on your blunders, your greed and his own flashiness. TrollTalk mutes him. Tal mode and Tal randomness do not apply.'
   };
 
   function applyStyleVisibility() {
@@ -415,6 +420,11 @@
       if (box) box.classList.toggle('hidden', !isTal);
       if (input) input.disabled = !isTal;
     });
+    const isTroll = settings.style === 'troll';
+    const trollInput = $('trollTalk');
+    const trollBox = trollInput && trollInput.closest ? trollInput.closest('.toggle') : null;
+    if (trollBox) trollBox.classList.toggle('hidden', !isTroll);
+    if (trollInput) trollInput.disabled = !isTroll;
     const note = $('styleNote');
     if (note) note.textContent = STYLE_NOTES[settings.style] || '';
   }
@@ -441,6 +451,7 @@
     $('useBook').checked = !!settings.useBook;
     $('talMode').checked = !!settings.talMode;
     $('talRandom').checked = !!settings.talRandom;
+    $('trollTalk').checked = !!settings.trollTalk;
     $('ponder').checked = !!settings.ponder;
     $('style').value = settings.style;
     applyStyleVisibility();
@@ -467,6 +478,7 @@
   function readForm() {
     const isTal = settings.style === 'tal';
     const isHuman = $('style').value === 'human';
+    const isTroll = $('style').value === 'troll';
     return {
       // Full human mode: the engine knobs are decided for you, the way a
       // person has no depth or hash to configure. Only strength is yours.
@@ -485,7 +497,8 @@
       talRandom: isTal ? $('talRandom').checked : false,
       ponder: isHuman ? true : $('ponder').checked,
       style: $('style').value,
-      humanStrength: Number($('humanStrength').value)
+      humanStrength: Number($('humanStrength').value),
+      trollTalk: isTroll ? $('trollTalk').checked : true
     };
   }
 
@@ -542,7 +555,7 @@
       $(id).addEventListener('change', () => queueAutoSave(null, 0));
     });
 
-    ['useBook', 'talMode', 'talRandom', 'ponder', 'style'].forEach((id) => {
+    ['useBook', 'talMode', 'talRandom', 'trollTalk', 'ponder', 'style'].forEach((id) => {
       $(id).addEventListener('change', () => queueAutoSave(null, 0));
     });
 

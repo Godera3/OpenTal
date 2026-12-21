@@ -13,7 +13,8 @@ const DEFAULT_SETTINGS = {
   talRandom: false,
   ponder: true,
   style: 'tal',
-  humanStrength: 70
+  humanStrength: 70,
+  trollTalk: true
 };
 
 const pending = new Map();
@@ -84,7 +85,7 @@ function sanitizeSettings(input) {
   };
   const bool = (value, fallback) => typeof value === 'boolean' ? value : fallback;
   const mode = source.searchMode === 'depth' ? 'depth' : 'time';
-  const validStyles = ['tal', 'morphy', 'capablanca', 'fischer', 'petrosian', 'nimzowitsch', 'human'];
+  const validStyles = ['tal', 'morphy', 'capablanca', 'fischer', 'petrosian', 'nimzowitsch', 'human', 'troll'];
   return {
     searchMode: mode,
     movetime: clamp(source.movetime, 50, 10000, DEFAULT_SETTINGS.movetime),
@@ -100,7 +101,8 @@ function sanitizeSettings(input) {
     talRandom: bool(source.talRandom, DEFAULT_SETTINGS.talRandom),
     ponder: bool(source.ponder, DEFAULT_SETTINGS.ponder),
     style: validStyles.includes(source.style) ? source.style : DEFAULT_SETTINGS.style,
-    humanStrength: clamp(source.humanStrength, 0, 100, 70)
+    humanStrength: clamp(source.humanStrength, 0, 100, 70),
+    trollTalk: bool(source.trollTalk, DEFAULT_SETTINGS.trollTalk)
   };
 }
 
@@ -117,7 +119,9 @@ function toUciOptions(current) {
     TalRandom: isTal ? current.talRandom : false,
     Ponder: current.ponder,
     Style: current.style,
-    HumanStrength: current.humanStrength
+    HumanStrength: current.humanStrength,
+    // The engine only taunts under Style=troll; send the switch regardless.
+    TrollTalk: current.trollTalk
   };
 }
 
