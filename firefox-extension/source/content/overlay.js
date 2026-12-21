@@ -759,11 +759,17 @@
       }
 
       const best = result && result.bestmove != null ? String(result.bestmove) : '';
-      const hasLines = result && Array.isArray(result.lines) && result.lines.length > 0;
+      const hasLines = result && result.lines && Array.isArray(result.lines) && result.lines.length > 0;
       // Full human mode: a single arrow for the move the Human actually
       // chose, not the machine's top line - like watching someone think.
+      // The Troll gets the same treatment: it searches 3 candidate lines
+      // internally (it needs alternatives to pick the annoying one), but
+      // those are machinery, not analysis - the arrow shows the move the
+      // Troll actually played, and the Lines slider stays meaningless for
+      // it, exactly as it is for the Human.
       const isHuman = settings.style === 'human';
-      const candidates = isHuman
+      const isTroll = settings.style === 'troll';
+      const candidates = (isHuman || isTroll)
         ? (best ? [{ move: best, score: result.score, mate: result.mate }] : [])
         : (hasLines ? result.lines.slice(0, 3) : (best ? [{ move: best, score: result.score, mate: result.mate }] : []));
 
