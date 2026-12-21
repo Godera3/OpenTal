@@ -149,20 +149,28 @@ void cEngine::MultiPv(POS * p, int * pv) {
 	for (int i = 0; i <= MAX_PV; i++)
 		val[i] = 0;
 
+	int completed_depths = 0;
+
 	for (mRootDepth = 1; mRootDepth <= msSearchDepth; mRootDepth++) {
 		Glob.ClearAvoidList();
 		bestScore = -INF;
 		bestPv = 0;
 
-		val[1] = Widen(p, mRootDepth, line[1].pv, val[1]);
+		// An aborted SearchRoot returns 0 without writing pv (early exit at
+		// the top of the node). Assigning that result would poison val[]
+		// with a fake score that can even hijack bestPv, so keep the
+		// previous depth's value whenever the search was cut off mid-way.
+		int v1 = Widen(p, mRootDepth, line[1].pv, val[1]);
 		if (Glob.abort_search) break;
+		val[1] = v1;
 		if (val[1] > bestScore) { bestPv = 1; bestScore = val[1]; };
 		Glob.SetAvoidMove(1, line[1].pv[0]);
 
 		for (int i = 2; i <= Glob.multiPv; i++) {
 
-			val[i] = Widen(p, mRootDepth, line[i].pv, val[i]);
+			int vi = Widen(p, mRootDepth, line[i].pv, val[i]);
 			if (Glob.abort_search) break;
+			val[i] = vi;
 			if (val[i] > bestScore) { bestPv = i; bestScore = val[i]; };
 			Glob.SetAvoidMove(i, line[i].pv[0]);
 		}
@@ -172,10 +180,29 @@ void cEngine::MultiPv(POS * p, int * pv) {
 			if (p->Legal(line[i].pv[0])) DisplayPv(i, val[i], line[i].pv);
 		}
 
+		completed_depths++;
 		pv = line[1].pv;
 	}
 
-	if (bestPv == 0) ExtractMove(line[1].pv);
+	if (bestPv == 0) {
+		// Cut off during the first Widen of a depth: bestPv/bestScore were
+		// reset at the top of that iteration, but val[] and line[] still
+		// hold the last completed depth intact. Other styles play line[1]
+		// exactly as before; the Troll reconstructs the best from the intact
+		// state so its move choice and game recording still run on timed
+		// searches. completed_depths guards the pathological case of an
+		// abort inside the very first Widen, where line[] is still garbage.
+		if (Par.style_id == STYLE_TROLL && completed_depths > 0) {
+			int tBest = 1;
+			for (int i = 2; i <= Glob.multiPv; i++)
+				if (val[i] > val[tBest]) tBest = i;
+			bestPv = TrollLineChoice(val, tBest, val[tBest], p, line);
+			TrollSearchDone(val[tBest]);
+			ExtractMove(line[bestPv].pv);
+		} else {
+			ExtractMove(line[1].pv);
+		}
+	}
 	else {
 		if (Par.style_id == STYLE_HUMAN && !Glob.abort_search) {
 			bestPv = HumanLineChoice(val, bestPv, bestScore);
@@ -185,6 +212,16 @@ void cEngine::MultiPv(POS * p, int * pv) {
 			if (swing < -120) Par.human_window = Max(15, Par.human_window * 3 / 5);
 			else if (swing > 120) Par.human_window = Min(80, Par.human_window * 5 / 4);
 			Par.human_last_score = bestScore;
+		}
+		if (Par.style_id == STYLE_TROLL) {
+			// No abort_search guard here, unlike the Human block above:
+			// `go movetime` sets abort_search when the clock runs out, which
+			// is the NORMAL completion path. Guarding on it would skip the
+			// Troll's move choice (and its game recording) on every timed
+			// search. A mid-search quit still exits right after MultiPv
+			// returns, so the extra work here is harmless.
+			bestPv = TrollLineChoice(val, bestPv, bestScore, p, line);
+			TrollSearchDone(bestScore);
 		}
 		ExtractMove(line[bestPv].pv);
 	}

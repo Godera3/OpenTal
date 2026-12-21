@@ -524,7 +524,7 @@ const char* const paramNames[N_OF_VAL] = {
 };
 
 
-enum eStyle { STYLE_TAL, STYLE_MORPHY, STYLE_CAPABLANCA, STYLE_FISCHER, STYLE_PETROSIAN, STYLE_NIMZOWITSCH, STYLE_HUMAN };
+enum eStyle { STYLE_TAL, STYLE_MORPHY, STYLE_CAPABLANCA, STYLE_FISCHER, STYLE_PETROSIAN, STYLE_NIMZOWITSCH, STYLE_HUMAN, STYLE_TROLL };
 
 class cParam {
   public:
@@ -538,6 +538,25 @@ class cParam {
     int human_blur = 12;        // per-game eval noise amplitude
     int human_last_score = 0;   // previous search score, drives mood swings
     int human_strength = 70;    // 0-100: scales the accuracy window and blur
+    // Troll personality state. The Firefox host re-sends Style (and
+    // ucinewgame) before every single move, so nothing here may be reset by
+    // InitTrollStyle() - only ucinewgame-with-a-real-position-change starts
+    // a new game, and that is decided by position continuity in troll.cpp,
+    // not by the ucinewgame command itself.
+    int troll_mood = 3;          // per-game emphasis: 0 baiter, 1 showman, 2 grinder, 3 all-round
+    int troll_window = 55;       // cp below best in which "annoying" candidates are considered
+    bool troll_talk = true;      // UCI option: taunt on triggers (only fires under STYLE_TROLL)
+    int troll_last_score = 0;    // previous search score, drives blunder detection
+    int troll_score_valid = 0;   // 0 until the first search of a game has run
+    int troll_punish = 0;        // plies left of post-bait punishment focus
+    int troll_deviates = 0;      // deviating moves this game (brain feedback)
+    int troll_offers = 0;        // material-offering moves this game
+    int troll_offered_taken = 0; // times the opponent took the bait
+    // Opponent habits, this game only - reset when a new game is detected.
+    int troll_opp_captures = 0;
+    int troll_opp_blunders = 0;
+    int troll_opp_quiet_streak = 0;
+    int troll_opp_checks = 0;
     int values[N_OF_VAL]; // evaluation parameters
     int max_val[N_OF_VAL];
     int min_val[N_OF_VAL];
@@ -599,6 +618,7 @@ class cParam {
     NOINLINE void InitPetrosianStyle();
     NOINLINE void InitNimzowitschStyle();
     NOINLINE void InitHumanStyle();
+    NOINLINE void InitTrollStyle();
     NOINLINE void InitAsymmetric(POS *p);
     NOINLINE void PrintValues();
     void Recalculate();
@@ -888,6 +908,19 @@ void ReadLine(char *, int);
 void UciLoop();
 void PrintBb(U64 bbTest);
 int my_random(int n);
+
+// --- Troll personality (troll.cpp) ---
+// The Troll is personality #8: sound evaluation, annoying move selection.
+// It learns the opponent's habits inside a game, keeps a compact archive of
+// its games, and retires opening lines that lost too many times. All state
+// lives under one data dir ($OPENTAL_TROLL_DIR or ~/.local/share/opental/troll).
+void TrollBrainInit();                    // load brain + archive at startup
+void TrollObservePosition(POS *p);        // continuity check: derive moves, spot game boundaries
+int  TrollLineChoice(int *val, int bestPv, int bestScore, POS *p, Line *lines); // annoying root selection
+void TrollSearchDone(int bestScore);      // blunder detection, mate/result detection, score memory
+void TrollBookUsed(POS *p, int move);     // record a book move as ours + update the watched position
+bool TrollBookRetired(POS *p);            // brain says this book line lost too many times
+void TrollQuitSave();                     // finalize the open game on quit
 
 extern const int tp_value[7];
 extern const int ph_value[7];

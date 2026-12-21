@@ -1176,6 +1176,9 @@ void cParam::SetStyle(const char *style) {
     } else if (strcmp(style, "human") == 0) {
         InitHumanStyle();
         style_id = STYLE_HUMAN;
+    } else if (strcmp(style, "troll") == 0) {
+        InitTrollStyle();
+        style_id = STYLE_TROLL;
     }
 }
 
@@ -2579,6 +2582,43 @@ void cParam::InitHumanStyle() {
     SetVal(B_FWD, 12, 0, 50, false);
     SetVal(R_FWD, 15, 0, 50, false);
     SetVal(Q_FWD, 16, 0, 50, false);
+}
+
+void cParam::InitTrollStyle() {
+    // The Troll: a sound engine with a malicious preference ordering.
+    // The evaluation stays at the auto-tuned default base - the trolling
+    // lives in root move selection (TrollLineChoice), the opening book and
+    // the taunts, NOT in weakened eval numbers. That is what keeps it
+    // "strong but annoying" instead of "bad on purpose".
+    DefaultWeights();
+
+    // Switch off weakening parameters
+    nps_limit = 0;
+    fl_weakening = false;
+    elo = 2800;
+    eval_blur = 0;
+
+    // Opening book - the dubious repertoire (troll.bin), built and verified
+    // separately; chaotic openings, but no line loses by force inside it.
+    book_depth = 200;
+    book_filter = 30;
+    tal_random = false;
+
+    // Timing
+    time_percentage = 100;
+
+    // The one eval change with a personality of its own: the Troll plays on
+    // rather than coast to a draw. The grinder mood hates draws hardest.
+    draw_score = (troll_mood == 2) ? -25 : -15;
+    shut_up = false;
+
+    // Likes keeping pieces threatened - the bait and poke behaviors need an
+    // eval that notices threats, and DefaultWeights already weighs them at
+    // 190; nudge up, do not rebuild.
+    SetVal(W_THREATS, 210, 0, 500, false);
+
+    // Note: troll_mood and the habit counters are per-game state and must
+    // survive this function being re-run (the host re-sends Style per move).
 }
 
 void cParam::PrintValues() {

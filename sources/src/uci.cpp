@@ -114,6 +114,7 @@ void UciLoop() {
             Engines.front().Bench(atoi(token));
 #endif
         } else if (strcmp(token, "quit") == 0)       {
+            if (Par.style_id == STYLE_TROLL) TrollQuitSave();
             exit(0);
         }
     }
@@ -371,6 +372,12 @@ void ParseGo(POS *p, const char *ptr) {
         Glob.ClearData(); // options has been changed and old tt scores are no longer reliable
     Par.InitAsymmetric(p);
 
+    // The Troll watches position continuity: this is where the game gets
+    // recorded, the opponent's habits get classified and game boundaries
+    // (new game, takeback, FEN reset) get spotted. Runs before the book
+    // probe because a book move is also a move of the game.
+    if (Par.style_id == STYLE_TROLL) TrollObservePosition(p);
+
     // get book move
 
     if (Par.use_book) {
@@ -382,9 +389,12 @@ void ParseGo(POS *p, const char *ptr) {
 			// personalities must not open like him.
 			if (Par.style_id == STYLE_TAL && !pvb) pvb = InternalBook.MoveFromInternal(p, Par.verbose_book);
             if (!pvb) pvb = MainBook.GetPolyglotMove(p, Par.verbose_book);
+            // The Troll's brain retires book lines that lost too many times.
+            if (pvb && Par.style_id == STYLE_TROLL && TrollBookRetired(p)) pvb = 0;
         }
 
         if (pvb) {
+            if (Par.style_id == STYLE_TROLL) TrollBookUsed(p, pvb);
             printf("bestmove %s\n", MoveToStr(pvb));
             return;
         }
@@ -432,6 +442,13 @@ void ParseGo(POS *p, const char *ptr) {
     // it choose a human-plausible move instead of the machine's top one.
     if (Par.style_id == STYLE_HUMAN && Glob.multiPv < 3) Glob.multiPv = 3;
 
+    // The Troll weighs checks, captures and bait against the best move, so
+    // it needs the same candidate spread as the Human. Three, not more:
+    // every extra PV line costs search depth, and depth is the "strong"
+    // half of "strong but annoying". The 45-85cp window rarely reaches a
+    // fourth candidate anyway.
+    if (Par.style_id == STYLE_TROLL && Glob.multiPv < 3) Glob.multiPv = 3;
+
     if (Glob.multiPv > 1) {
 
         int pv[MAX_PLY];
@@ -442,8 +459,12 @@ void ParseGo(POS *p, const char *ptr) {
         Engines.front().MultiPv(p, pv);
 #endif
 
-        if (Glob.goodbye)
+        if (Glob.goodbye) {
+            // quit arrived mid-search: MultiPv already ran the Troll's move
+            // choice, so the game state is current - save it before exiting.
+            if (Par.style_id == STYLE_TROLL) TrollQuitSave();
             exit(0);
+        }
     }
 
 	if (Glob.multiPv == 1) {

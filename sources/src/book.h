@@ -39,9 +39,10 @@ struct sBook {
     void ClosePolyglot();
     void OpenPolyglot();
     void ReadEntry(polyglot_move *entry, int n);
-    U64 GetPolyglotKey(POS *p);
     U64 ReadInteger(int size);
   public:
+    // Public because the Troll's brain keys its book-line fitness on it.
+    U64 GetPolyglotKey(POS *p);
     char bookName[256];
     sBook(): bookFile(NULL), bookMemory(NULL) {}
     void SetBookName(const char *name) {

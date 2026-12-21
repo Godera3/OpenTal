@@ -44,8 +44,9 @@ void PrintUciOptions() {
 
     printf("option name TimeBuffer type spin default %d min 0 max 1000\n", Glob.time_buffer);
 
-    printf("option name Style type combo default tal var tal var morphy var capablanca var fischer var petrosian var nimzowitsch var human\n");
+    printf("option name Style type combo default tal var tal var morphy var capablanca var fischer var petrosian var nimzowitsch var human var troll\n");
     printf("option name HumanStrength type spin default 70 min 0 max 100\n");
+    printf("option name TrollTalk type check default true\n");
 
     printf("option name TalMode type check default true\n");  // Pure Tal Mode always on
     printf("option name TalRandom type check default false\n");
@@ -176,6 +177,9 @@ void ParseSetoption(const char *ptr) {
         int v = atoi(value);
         Par.human_strength = Max(0, Min(100, v));
         // Resample accuracy and noise on the next game with the new level.
+    } else if (strcmp(name, "trolltalk") == 0)                           {
+        valuebool(Par.troll_talk, value);
+        printf("info string Troll Talk %s\n", Par.troll_talk ? "ON" : "OFF");
     } else if (strcmp(name, "style") == 0)                                 {
         Par.SetStyle(value);
         // The personality changed, so every evaluation cached in the
@@ -198,6 +202,7 @@ void ParseSetoption(const char *ptr) {
             case STYLE_PETROSIAN:  style_book = "petrosian.bin"; break;
             case STYLE_NIMZOWITSCH: style_book = "nimzowitsch.bin"; break;
             case STYLE_HUMAN:      style_book = NULL; break; // sampled per game at ucinewgame
+            case STYLE_TROLL:      style_book = "troll.bin"; break; // dubious repertoire, see books/
             default:               break;
         }
         // The host re-sends Style before every search - reopening the book

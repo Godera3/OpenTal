@@ -98,6 +98,8 @@ int main() {
 
     InternalBook.Init();
 
+    TrollBrainInit();  // load the Troll's brain + archive before the first move
+
     UciLoop();
 }
 
