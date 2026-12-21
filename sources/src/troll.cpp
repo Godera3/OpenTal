@@ -84,6 +84,10 @@ bool game_open = false;    // at least one move recorded
 char game_moves[MAX_GAME_MOVES + 1];
 int game_move_len = 0;
 int game_plies = 0;
+// The position the current game was tracked from. Games usually start mid-
+// stream (the host reconnects into an existing board), and without this the
+// archived moves cannot be replayed - they have no anchor.
+char game_start_fen[128];
 int game_result = 2;       // 1 win, -1 loss, 0 draw (never detected), 2 unknown
 int last_from = -1, last_to = -1, last_tp = -1;  // our last move, for rewind detection
 U64 book_keys[64];
@@ -461,6 +465,7 @@ void ResetGameTracking() {
     game_moves[0] = 0;
     game_plies = 0;
     game_result = 2;
+    game_start_fen[0] = 0;
     my_side = -1;
     last_from = last_to = last_tp = -1;
     book_keys_n = 0;
@@ -483,6 +488,63 @@ void ResetGameTracking() {
     Par.draw_score = (Par.troll_mood == 2) ? -25 : -15;
 }
 
+// Serialize a position to FEN so an archived game can be replayed from where
+// tracking started. Halfmove/fullmove clocks are not tracked by the engine,
+// so they are written as placeholders; everything a replay needs is real.
+void PosToFen(const POS *p, char *out) {
+    static const char pc_ch[12] = { 'P','p','N','n','B','b','R','r','Q','q','K','k' };
+    int idx = 0;
+    for (int rank = 7; rank >= 0; rank--) {
+        int empty = 0;
+        for (int file = 0; file < 8; file++) {
+            int pc = p->mPc[(rank << 3) | file];
+            if (pc == NO_PC) { empty++; continue; }
+            if (empty) { out[idx++] = (char)('0' + empty); empty = 0; }
+            out[idx++] = pc_ch[pc];
+        }
+        if (empty) out[idx++] = (char)('0' + empty);
+        out[idx++] = (rank > 0) ? '/' : '\0';
+    }
+    out[idx++] = ' ';
+    out[idx++] = (p->mSide == WC) ? 'w' : 'b';
+    out[idx++] = ' ';
+    char castle = 0;
+    if (p->mCFlags & W_KS) castle |= 'K';
+    if (p->mCFlags & W_QS) castle |= 'Q';
+    if (p->mCFlags & B_KS) castle |= 'k';
+    if (p->mCFlags & B_QS) castle |= 'q';
+    if (castle) {
+        // KQkq in standard order
+        static const char order[4] = { 'K', 'Q', 'k', 'q' };
+        for (int i = 0; i < 4; i++)
+            if (castle & order[i]) out[idx++] = order[i];
+    } else {
+        out[idx++] = '-';
+    }
+    out[idx++] = ' ';
+    if (p->mEpSq != NO_SQ) {
+        out[idx++] = (char)('a' + File(p->mEpSq));
+        out[idx++] = (char)('1' + Rank(p->mEpSq));
+    } else {
+        out[idx++] = '-';
+    }
+    out[idx++] = ' ';
+    out[idx++] = '0';   // halfmove clock: not tracked
+    out[idx++] = ' ';
+    out[idx++] = '1';   // fullmove number: not tracked
+    out[idx++] = '\0';
+}
+
+// Record a move and, if this is the first move of a game that has no anchor
+// yet, pin the start FEN to the position the move came from. The init and
+// boundary paths set the anchor up front, but a game that resumes after a
+// mate-finalize reset has none - without this its archive line is unplayable.
+void AppendGameMove(const char *s, int len, const POS *before) {
+    if (game_plies == 0 && game_start_fen[0] == 0 && before)
+        PosToFen(before, game_start_fen);
+    AppendMoveStr(s, len);
+}
+
 void AppendGameLine() {
 #if TROLL_PERSIST
     if (!persist_ok) return;
@@ -492,7 +554,10 @@ void AppendGameLine() {
     if (!f) return;
     char res = game_result == 1 ? 'W' : (game_result == -1 ? 'L' : (game_result == 0 ? 'D' : 'U'));
     char side = my_side == WC ? 'w' : (my_side == BC ? 'b' : '?');
-    fprintf(f, "G|%lld|%c|%c|%d|%s\n", (long long)time(nullptr), side, res, game_plies, game_moves);
+    // Trailing start FEN: games tracked from a mid-game board need their
+    // anchor, or the moves are unplayable. Empty for games from the start.
+    fprintf(f, "G|%lld|%c|%c|%d|%s|%s\n", (long long)time(nullptr), side, res,
+            game_plies, game_moves, game_start_fen);
     fclose(f);
     archive_count++;
     if (archive_count >= MAX_ARCHIVE) RotateArchive();
@@ -551,7 +616,12 @@ void FinalizeGame() {
     AppendGameLine();
     UpdateBrain();
     SaveBrain();
-    game_open = false;
+    // Leave a clean slate. Without this the mate path (TrollSearchDone) keeps
+    // the move buffer alive, so the next moves pile onto the finished game and
+    // every later finalize re-archives the whole growing pile - the game gets
+    // split into accumulating fragments instead of one complete record. The
+    // boundary path resets again right after; that redundancy is harmless.
+    ResetGameTracking();
 }
 
 void ClassifyOpponentMove(const MoveDiff &d, const POS *after) {
@@ -599,6 +669,7 @@ void TrollObservePosition(POS *p) {
         watch = *p;
         watch_valid = true;
         my_side = p->mSide;  // the side we are asked to move is ours
+        PosToFen(p, game_start_fen);  // anchor for replay
         return;
     }
 
@@ -615,6 +686,7 @@ void TrollObservePosition(POS *p) {
         watch = *p;
         watch_valid = true;
         my_side = p->mSide;
+        PosToFen(p, game_start_fen);  // anchor for the new game's replay
         return;
     }
 
@@ -632,7 +704,7 @@ void TrollObservePosition(POS *p) {
         return;
     }
 
-    AppendMoveStr(d.str, (int)strlen(d.str));
+    AppendGameMove(d.str, (int)strlen(d.str), &watch);
     if (mover != my_side) ClassifyOpponentMove(d, p);
     watch = *p;
     watch_valid = true;
@@ -646,7 +718,7 @@ int TrollLineChoice(int *val, int bestPv, int bestScore, POS *p, Line *lines) {
         int mv = lines[idx].pv[0];
         char buf[8];
         MoveToStr(mv, buf);
-        AppendMoveStr(buf, (int)strlen(buf));
+        AppendGameMove(buf, (int)strlen(buf), p);
         last_from = Fsq(mv);
         last_to = Tsq(mv);
         last_tp = Tp(p->mPc[Fsq(mv)]);
@@ -781,7 +853,7 @@ void TrollBookUsed(POS *p, int move) {
     if (book_keys_n < 64) book_keys[book_keys_n++] = key;
     char buf[8];
     MoveToStr(move, buf);
-    AppendMoveStr(buf, (int)strlen(buf));
+    AppendGameMove(buf, (int)strlen(buf), p);
     last_from = Fsq(move);
     last_to = Tsq(move);
     last_tp = Tp(p->mPc[Fsq(move)]);

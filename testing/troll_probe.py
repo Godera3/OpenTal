@@ -186,7 +186,8 @@ def brain_text(datadir):
         return fh.read()
 
 
-GAME_RE = re.compile(r"^G\|(\d+)\|([wbl?])\|([WLDU])\|(\d+)\|(.*)$")
+# G|epoch|side|result|plies|moves|startfen  - startfen anchors mid-game games
+GAME_RE = re.compile(r"^G\|(\d+)\|([wbl?])\|([WLDU])\|(\d+)\|(.*?)\|(.*)$")
 
 
 def check_archive(datadir, label, expect_games=None):
@@ -198,12 +199,18 @@ def check_archive(datadir, label, expect_games=None):
         if not m:
             FAILURES.append(f"{label}: game line {i} malformed: {ln[:80]}")
             continue
-        epoch, side, res, plies, moves = m.groups()
+        epoch, side, res, plies, moves, startfen = m.groups()
         plies = int(plies)
         toks = moves.split() if moves else []
         check(len(toks) == plies, f"{label}: game {i} ply count matches move list ({plies})")
         check(all(re.fullmatch(r"[a-h][1-8][a-h][1-8][nbrq]?", t) for t in toks),
               f"{label}: game {i} moves are coordinate notation")
+        # The start FEN is what makes a mid-game game replayable; it must parse.
+        try:
+            chess.Board(startfen)
+            check(True, f"{label}: game {i} start FEN parses")
+        except ValueError:
+            check(False, f"{label}: game {i} start FEN invalid: {startfen[:50]}")
         total += len(ln) + 1
     if lines:
         avg = total / len(lines)
