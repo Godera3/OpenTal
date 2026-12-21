@@ -239,6 +239,21 @@ class EngineBridge:
         self.searching = False
         if not p:
             return
+        # Ask the engine to quit before killing it. Its quit hook archives any
+        # in-progress game, so a shutdown or restart no longer silently drops
+        # the game being played. Only SIGKILL if it does not exit in the grace
+        # window (a dead engine skips straight through).
+        try:
+            if p.stdin and p.poll() is None:
+                p.stdin.write("quit\n")
+                p.stdin.flush()
+        except Exception:
+            pass
+        try:
+            p.wait(timeout=0.8)
+            return
+        except Exception:
+            pass
         try:
             if p.stdin:
                 p.stdin.close()
@@ -408,6 +423,36 @@ class EngineBridge:
             "searchMode": self.search_mode,
             "engine": self.name,
         }
+
+    def troll_event(self, msg):
+        """Forward a page/game-state event from the extension to the engine.
+
+        The engine's custom 'troll' command channel: context (puzzle vs game),
+        the human's colour, and the site's official game-over result. Sent
+        under io_lock so it serialises with searches - the engine is idle
+        between searches and reads it as a normal command, never mid-search.
+        """
+        event = msg.get("event")
+        value = msg.get("value")
+        if event == "context":
+            if value not in ("puzzle", "game", "unknown"):
+                raise ValueError("invalid context")
+            cmd = "troll context " + value
+        elif event == "player":
+            if value not in ("w", "b", "none"):
+                raise ValueError("invalid player colour")
+            cmd = "troll player " + value
+        elif event == "gameover":
+            if value not in ("w", "b", "draw"):
+                raise ValueError("invalid game-over result")
+            cmd = "troll gameover " + value
+        else:
+            raise ValueError("unknown troll event: " + str(event))
+        with self.io_lock:
+            self._ensure()
+            self._uci(cmd)
+        log_event("troll event: " + cmd)
+        return {"type": "eventOk", "event": event, "value": value}
 
     def stop(self):
         with self.stdin_lock:
@@ -685,6 +730,8 @@ def main():
                 bridge.analyse(msg)
             elif kind == "configure":
                 send(bridge.configure(msg))
+            elif kind == "trollEvent":
+                send(bridge.troll_event(msg))
             elif kind == "stop":
                 bridge.stop()
             elif kind == "quit":
