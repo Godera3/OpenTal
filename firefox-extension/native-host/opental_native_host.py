@@ -166,7 +166,7 @@ def clean_fen(value):
     return " ".join([placement, turn, castling, ep, halfmove, fullmove])
 
 
-BOOL_OPTIONS = {"UseBook", "VerboseBook", "Ponder", "TalMode", "TalRandom"}
+BOOL_OPTIONS = {"UseBook", "VerboseBook", "Ponder", "TalMode", "TalRandom", "TrollTalk"}
 SPIN_OPTIONS = {
     "Hash": (1, 4096),
     "Threads": (1, 8),
@@ -174,6 +174,9 @@ SPIN_OPTIONS = {
     "HumanStrength": (0, 100),
 }
 COMBO_OPTIONS = {"Style"}
+# One list for every style check below - two hardcoded copies is how "troll"
+# ended up missing from one of them (2026-12-22).
+VALID_STYLES = {"tal", "morphy", "capablanca", "fischer", "petrosian", "nimzowitsch", "human", "troll"}
 
 
 def parse_option(name, value):
@@ -190,7 +193,7 @@ def parse_option(name, value):
             raise ValueError(name + " out of range")
         return str(number)
     if name in COMBO_OPTIONS:
-        if isinstance(value, str) and value in {"tal", "morphy", "capablanca", "fischer", "petrosian", "nimzowitsch", "human"}:
+        if isinstance(value, str) and value in VALID_STYLES:
             return value
         raise ValueError("invalid style for " + name)
     raise ValueError("unknown option: " + name)
@@ -440,7 +443,7 @@ class EngineBridge:
         if search_mode not in ("time", "depth"):
             search_mode = self.search_mode
         style = msg.get("style", "tal")
-        if style not in {"tal", "morphy", "capablanca", "fischer", "petrosian", "nimzowitsch", "human"}:
+        if style not in VALID_STYLES:
             style = "tal"
 
         if fen == "startpos":
