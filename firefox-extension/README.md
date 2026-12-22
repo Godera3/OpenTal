@@ -111,4 +111,33 @@ its cwd (each `Style` uses its own `books/<name>.bin`) and prints a `go to ...`
 debug line at startup. UCI options exposed by the current binary: `Style`,
 `HumanStrength`, `TrollTalk`, `Hash`, `Threads`, `MultiPV`, `Clear Hash`,
 `Ponder`, `UseBook`, `VerboseBook`, `MainBookFile`, `TimeBuffer`, `TalMode`,
-`TalRandom`.
+`TalRandom`. The engine also reads a custom `troll` command channel
+(`troll context|player|gameover ...`) used for game save - see below.
+
+## Game save
+
+The engine archives every game it tracks to `~/.local/share/opental/troll/`
+(`games.log`, ~450 bytes each: a start FEN anchor, the moves, and the result;
+`OPENTAL_TROLL_DIR` overrides the location). Positions alone cannot tell the
+engine what is happening on the page, so the extension feeds it three things
+over the host's `troll` channel:
+
+- **context** (`content/game-state.js`) - a chess.com puzzle is tactics, never
+  a game, so nothing is tracked or archived while the page is a puzzle; a live
+  game is. Lichess gets context detection only.
+- **the human's colour** - read from the board bridge, so an archived game is
+  recorded from your side (your colour, win/loss as you experienced it).
+- **the official result** - resignation (yours or your opponent's), draw,
+  timeout, or the banner checkmate, read from the site's own game-over banner.
+  This is what keeps a game from being saved as "unknown" when it ends without
+  a mate the engine can see. It fires once per game and only on an unambiguous
+  signal; if the banner is missed, the game still saves on the next board
+  reset or shutdown, just without a result.
+
+Detection is deliberately conservative against a DOM that changes without
+notice. To see what it detects on the live page, open the console and run
+`OpenTalGameState.detect()` (or read `OpenTalGameState.last`).
+
+A game in progress is also saved when the engine stops: the host asks it to
+quit (and its exit hook archives) before killing it, so closing Firefox or
+restarting the engine no longer drops the game being played.

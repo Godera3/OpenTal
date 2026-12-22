@@ -24,6 +24,7 @@ OpenTal is a UCI-compatible chess engine. Its default personality is Mikhail Tal
 - **Aggressive Evaluation**: ignores material disadvantage when attacking
 - **Human mode**: difficulty-aware `HumanStrength` (0-100), a human-plausible clock, and a fresh repertoire every game
 - **Troll mode**: sound engine, malicious preferences — baits you, refuses to simplify, opens with the Grob, learns your habits mid-game, taunts your blunders, and remembers which openings lost (see `sources/src/troll.cpp`)
+- **Troll game save**: archives every tracked game (~450 bytes: start-FEN anchor, moves, result) to `~/.local/share/opental/troll/`, retires opening lines that lose too often, and takes puzzle/context/player/result cues from the Firefox extension over a custom `troll` command channel so games are saved correctly even when they end by resignation or draw
 - **UCI Compatible**: works with UCI chess GUIs such as Cute Chess
 - **Firefox extension**: a board-analysis overlay for Chess.com bot games/unrated puzzles and Lichess (see `firefox-extension/`)
 
