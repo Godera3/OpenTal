@@ -26,7 +26,7 @@
   "content_scripts": [
     {
       "matches": ["https://www.chess.com/*", "https://lichess.org/*"],
-      "js": ["content/board-detector.js", "content/overlay.js"],
+      "js": ["content/board-detector.js", "content/game-state.js", "content/overlay.js"],
       "run_at": "document_idle"
     }
   ],

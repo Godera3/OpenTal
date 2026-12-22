@@ -275,6 +275,23 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     flush();
     return Promise.resolve({ ok: true, id });
   }
+  if (msg.type === 'trollEvent') {
+    // Page/game-state events from the content script (puzzle vs game, the
+    // human's colour, the site's official result). Relay to the host, which
+    // forwards them to the engine's troll command channel. Validated here and
+    // again in the host - a bad value must never reach the engine.
+    const allowed = {
+      context: ['puzzle', 'game', 'unknown'],
+      gameover: ['w', 'b', 'draw'],
+      player: ['w', 'b', 'none']
+    }[msg.event];
+    if (!allowed || allowed.indexOf(msg.value) === -1) {
+      return Promise.resolve({ ok: false, error: 'invalid trollEvent' });
+    }
+    queue.push({ type: 'trollEvent', event: msg.event, value: msg.value });
+    flush();
+    return Promise.resolve({ ok: true });
+  }
   if (msg.type === 'status') {
     return Promise.resolve({ ready, engine: engineName, settings, lastError });
   }
