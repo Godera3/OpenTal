@@ -1,0 +1,18 @@
+OpenTal baseline benchmark
+engine: ./opental  movetime: 5000ms  UseBook: false
+--------------------------------------------------------------------------------
+position               mt=ms depth time=s nps@depth peak_nps nodes wall=s
+--------------------------------------------------------------------------------
+startpos               mt=5000 depth=14  time=4356s nps@depth=1253826 peak_nps=1352592 nodes=5461669 wall=7,01s
+kiwipete               mt=5000 depth=12  time=4227s nps@depth=1311647 peak_nps=1311647 nodes=5544332 wall=7,01s
+queen_pseudo_sack      mt=5000 depth=16  time=4067s nps@depth=1593290 peak_nps=1631543 nodes=6479913 wall=7,01s
+exchange_sack          mt=5000 depth=14  time=3953s nps@depth=1477630 peak_nps=1708500 nodes=5841073 wall=7,01s
+pawn_center            mt=5000 depth=15  time=3177s nps@depth=1519338 peak_nps=1534366 nodes=4826939 wall=7,01s
+midgame_black          mt=5000 depth=13  time=2692s nps@depth=1581816 peak_nps=1617043 nodes=4258249 wall=7,01s
+both_queens_prise      mt=5000 depth=16  time=4105s nps@depth=1807223 peak_nps=1807223 nodes=7418652 wall=7,01s
+--------------------------------------------------------------------------------
+TOTAL                  mt=5000ms nodes=39830827 wall=49,00s
+--------------------------------------------------------------------------------
+Metrics taken from each 'info depth N time T nodes N nps N ...' line:
+  depth = deepest completed iteration, nps@depth = nps at that iteration,
+  peak_nps = max nps over all iterations of the position.
