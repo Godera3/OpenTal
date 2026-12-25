@@ -21,6 +21,11 @@ If not, see <http://www.gnu.org/licenses/>.
 #include <cstring>
 #include <cmath> // round
 
+// Defined in eval_pawn.cpp: per-thread cache of pawn-derived bitboards,
+// keyed by the pawn hash (they depend only on pawn placement).
+bool GetCachedPawnMaps(const POS *p, eData *e);
+void StorePawnMaps(const POS *p, const eData *e);
+
 void cEngine::ClearAll() {
 
     ClearPawnHash();
@@ -77,11 +82,49 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
 
     // Init helper bitboards
 
-    U64 n_checks = BB.KnightAttacks(king_sq) & ~p->mClBb[sd] & ~e->p_takes[op];
-    U64 b_checks = BB.BishAttacks(p->OccBb(), king_sq) & ~p->mClBb[sd] & ~e->p_takes[op];
-    U64 r_checks = BB.RookAttacks(p->OccBb(), king_sq) & ~p->mClBb[sd] & ~e->p_takes[op];
+    const U64 occ = p->OccBb();                 // occupancy is constant during eval
+    const U64 own_bb = p->mClBb[sd];
+    const U64 opp_takes = e->p_takes[op];
+    const U64 opp_can_take = e->p_can_take[op];
+    const U64 own_pawns = p->Pawns(sd);
+    const U64 opp_pawns = p->Pawns(op);
+    const U64 own_queens = p->Queens(sd);
+    const U64 opp_queens = p->Queens(op);
+    const U64 own_bishops = p->Bishops(sd);
+    const U64 own_straight = p->StraightMovers(sd);
+    const U64 own_diag = p->DiagMovers(sd);
+    const U64 opp_kings = p->Kings(op);
+    const U64 bb_king_att = BB.KingAttacks(king_sq);
+    const U64 away = Mask.away[sd];
+    const U64 center = Mask.center;
+    const U64 outpost_map = Mask.outpost_map[sd];
+
+    U64 n_checks = BB.KnightAttacks(king_sq) & ~own_bb & ~opp_takes;
+    U64 b_checks = BB.BishAttacks(occ, king_sq) & ~own_bb & ~opp_takes;
+    U64 r_checks = BB.RookAttacks(occ, king_sq) & ~own_bb & ~opp_takes;
     U64 q_checks = r_checks & b_checks;
-    U64 bb_excluded = p->Pawns(sd);
+    U64 bb_excluded = own_pawns;
+
+    // Occupancy-independent reach tables: a slider can only attack the king
+    // zone if it shares a diagonal/file with a zone square on an empty board.
+    // Gating the (expensive, occupancy-dependent) king-attack magic lookup on
+    // this test is exact: if the reach test fails, the attack is empty too.
+    static const U64 *bish_reach = []() {
+        static U64 t[64];
+        for (int s = 0; s < 64; s++) t[s] = BB.BishAttacks(0, s);
+        return t;
+    }();
+    static const U64 *rook_reach = []() {
+        static U64 t[64];
+        for (int s = 0; s < 64; s++) t[s] = BB.RookAttacks(0, s);
+        return t;
+    }();
+    // Full-file bitboard per square (replaces FillNorth|FillSouth per rook).
+    static const U64 *file_bb = []() {
+        static U64 t[64];
+        for (int s = 0; s < 64; s++) t[s] = BB.FillNorth(SqBb(s)) | BB.FillSouth(SqBb(s));
+        return t;
+    }();
 
     // Knight eval
 
@@ -94,32 +137,32 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
         tropism_mg += Par.values[NTR_MG] * Dist.bonus[sq][king_sq];
         tropism_eg += Par.values[NTR_EG] * Dist.bonus[sq][king_sq];
 
-        if (SqBb(sq) & Mask.away[sd]) {                     // forwardness (based on Toga II 3.0)
+        if (SqBb(sq) & away) {                     // forwardness (based on Toga II 3.0)
             fwd_weight += Par.values[N_FWD];
             fwd_cnt += 1;
         }
 
-        bb_control = BB.KnightAttacks(sq) & ~p->mClBb[sd];  // get control bitboard
-        center_control += BB.PopCnt(bb_control & Mask.center);
-        if (!(bb_control  & ~e->p_takes[op] & Mask.away[sd])) // we do not attack enemy half of the board
+        bb_attack = BB.KnightAttacks(sq);
+        bb_control = bb_attack & ~own_bb;                   // get control bitboard
+        center_control += BB.PopCnt(bb_control & center);
+        if (!(bb_control  & ~opp_takes & away))  // we do not attack enemy half of the board
             Add(e, sd, Par.values[N_OWH]);
-        e->all_att[sd] |= BB.KnightAttacks(sq);
+        e->all_att[sd] |= bb_attack;
         e->ev_att[sd]  |= bb_control;
         if (bb_control & n_checks) e->att[sd] += Par.values[N_CHK];// check threats
 
-        bb_possible = bb_control & ~e->p_takes[op];         // reachable outposts
-        bb_possible &= ~e->p_can_take[op];
-        bb_possible &= Mask.outpost_map[sd];
+        bb_possible = bb_control & ~opp_takes;              // reachable outposts
+        bb_possible &= ~opp_can_take;
+        bb_possible &= outpost_map;
         if (bb_possible) Add(e, sd, Par.values[N_REACH], 2);
 
-        bb_attack = BB.KnightAttacks(sq);
         if (bb_attack & bb_zone) {                          // king attack
             e->wood[sd]++;
-            e->att[sd] += Par.values[N_ATT1] * BB.PopCnt(bb_attack & (bb_zone & ~e->p_takes[op]));
-            e->att[sd] += Par.values[N_ATT2] * BB.PopCnt(bb_attack & (bb_zone & e->p_takes[op]));
+            e->att[sd] += Par.values[N_ATT1] * BB.PopCnt(bb_attack & (bb_zone & ~opp_takes));
+            e->att[sd] += Par.values[N_ATT2] * BB.PopCnt(bb_attack & (bb_zone & opp_takes));
         }
 
-        cnt = BB.PopCnt(bb_control & ~e->p_takes[op]);      // get mobility count
+        cnt = BB.PopCnt(bb_control & ~opp_takes);           // get mobility count
         mob_mg += Par.n_mob_mg[cnt];
         mob_eg += Par.n_mob_eg[cnt];
 
@@ -137,53 +180,54 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
         tropism_mg += Par.values[BTR_MG] * Dist.bonus[sq][king_sq];
         tropism_eg += Par.values[BTR_EG] * Dist.bonus[sq][king_sq];
 
-        if (SqBb(sq) & Mask.away[sd]) {                     // forwardness (based on Toga II 3.0)
+        if (SqBb(sq) & away) {                     // forwardness (based on Toga II 3.0)
             fwd_weight += Par.values[B_FWD];
             fwd_cnt += 1;
         }
 
-        bb_control = BB.BishAttacks(p->OccBb(), sq);        // get control bitboard
-        center_control += BB.PopCnt(bb_control & Mask.center);
+        bb_control = BB.BishAttacks(occ, sq);              // get control bitboard
+        center_control += BB.PopCnt(bb_control & center);
         e->all_att[sd] |= bb_control;                       // update attack map
         e->ev_att[sd]  |= bb_control;
-        if (!(bb_control & Mask.away[sd]))
+        if (!(bb_control & away))
              Add(e, sd, Par.values[B_OWH]);                 // we do not attack enemy half of the board
         if (bb_control & b_checks) e->att[sd] += Par.values[B_CHK];// check threats
 
-        bb_attack = BB.BishAttacks(p->OccBb() ^ p->Queens(sd), sq);  // get king attack bitboard
-
-        if (bb_attack & bb_zone) {                          // evaluate king attacks
-            e->wood[sd]++;
-            e->att[sd] += Par.values[B_ATT1] * BB.PopCnt(bb_attack & (bb_zone & ~e->p_takes[op]));
-            e->att[sd] += Par.values[B_ATT2] * BB.PopCnt(bb_attack & (bb_zone & e->p_takes[op]));
+        if (bish_reach[sq] & bb_zone) {                    // can geometrically reach king zone
+            bb_attack = (own_queens == 0) ? bb_control : BB.BishAttacks(occ ^ own_queens, sq);
+            if (bb_attack & bb_zone) {                      // evaluate king attacks
+                e->wood[sd]++;
+                e->att[sd] += Par.values[B_ATT1] * BB.PopCnt(bb_attack & (bb_zone & ~opp_takes));
+                e->att[sd] += Par.values[B_ATT2] * BB.PopCnt(bb_attack & (bb_zone & opp_takes));
+            }
         }
 
-        cnt = BB.PopCnt(bb_control & ~e->p_takes[op] & ~bb_excluded); // get mobility count
+        cnt = BB.PopCnt(bb_control & ~opp_takes & ~bb_excluded); // get mobility count
         mob_mg += Par.b_mob_mg[cnt];
         mob_eg += Par.b_mob_eg[cnt];
 
-        bb_possible = bb_control & ~e->p_takes[op];         // reachable outposts
-        bb_possible &= ~e->p_can_take[op];
-        bb_possible &= Mask.outpost_map[sd];
+        bb_possible = bb_control & ~opp_takes;              // reachable outposts
+        bb_possible &= ~opp_can_take;
+        bb_possible &= outpost_map;
         if (bb_possible) Add(e, sd, Par.values[B_REACH], 2);
 
         EvaluateOutpost(p, e, sd, B, sq, &outpost);         // outpost
 
         // Bishops side by side
 
-        if (ShiftNorth(SqBb(sq)) & p->Bishops(sd))
+        if (ShiftNorth(SqBb(sq)) & own_bishops)
             Add(e, sd, Par.values[B_TOUCH]);
-        if (ShiftEast(SqBb(sq)) & p->Bishops(sd))
+        if (ShiftEast(SqBb(sq)) & own_bishops)
             Add(e, sd, Par.values[B_TOUCH]);
 
         // Pawns on the same square color as our bishop
 
         if (bbWhiteSq & SqBb(sq)) {
-            own_p_cnt = BB.PopCnt(bbWhiteSq & p->Pawns(sd)) - 4;
-            opp_p_cnt = BB.PopCnt(bbWhiteSq & p->Pawns(op)) - 4;
+            own_p_cnt = BB.PopCnt(bbWhiteSq & own_pawns) - 4;
+            opp_p_cnt = BB.PopCnt(bbWhiteSq & opp_pawns) - 4;
         } else {
-            own_p_cnt = BB.PopCnt(bbBlackSq & p->Pawns(sd)) - 4;
-            opp_p_cnt = BB.PopCnt(bbBlackSq & p->Pawns(op)) - 4;
+            own_p_cnt = BB.PopCnt(bbBlackSq & own_pawns) - 4;
+            opp_p_cnt = BB.PopCnt(bbBlackSq & opp_pawns) - 4;
         }
 
         Add(e, sd, Par.values[B_OWN_P] * own_p_cnt
@@ -201,19 +245,19 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
         tropism_mg += Par.values[RTR_MG] * Dist.bonus[sq][king_sq];
         tropism_eg += Par.values[RTR_EG] * Dist.bonus[sq][king_sq];
 
-        if (SqBb(sq) & Mask.away[sd]) {                     // forwardness (based on Toga II 3.0)
+        if (SqBb(sq) & away) {                     // forwardness (based on Toga II 3.0)
             fwd_weight += Par.values[R_FWD];
             fwd_cnt += 1;
         }
 
-        bb_control = BB.RookAttacks(p->OccBb(), sq);        // get control bitboard
+        bb_control = BB.RookAttacks(occ, sq);              // get control bitboard
         e->all_att[sd] |= bb_control;                       // update attack map
         e->ev_att[sd] |= bb_control;
 
-        if ((bb_control & ~p->mClBb[sd] & r_checks)
-        && p->Queens(sd)) {
+        if ((bb_control & ~own_bb & r_checks)
+        && own_queens) {
             e->att[sd] += Par.values[R_CHK];                       // check threat bonus
-            bb_contact = (bb_control & BB.KingAttacks(king_sq)) & r_checks;  // get contact check bitboard
+            bb_contact = (bb_control & bb_king_att) & r_checks;     // get contact check bitboard
 
             while (bb_contact) {
                 int contactSq = BB.PopFirstBit(&bb_contact);    // find a potential contact check
@@ -224,12 +268,14 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
             }
         }
 
-        bb_attack = BB.RookAttacks(p->OccBb() ^ p->StraightMovers(sd), sq);// get king attack bitboard
-
-        if (bb_attack & bb_zone) {                                         // evaluate king attacks
-            e->wood[sd]++;
-            e->att[sd] += Par.values[R_ATT1] * BB.PopCnt(bb_attack & (bb_zone & ~e->p_takes[op]));
-            e->att[sd] += Par.values[R_ATT2] * BB.PopCnt(bb_attack & (bb_zone & e->p_takes[op]));
+        if (rook_reach[sq] & bb_zone) {                    // can geometrically reach king zone
+            bb_attack = ((own_straight & ~SqBb(sq)) == 0) ? bb_control
+                                                          : BB.RookAttacks(occ ^ own_straight, sq);
+            if (bb_attack & bb_zone) {                          // evaluate king attacks
+                e->wood[sd]++;
+                e->att[sd] += Par.values[R_ATT1] * BB.PopCnt(bb_attack & (bb_zone & ~opp_takes));
+                e->att[sd] += Par.values[R_ATT2] * BB.PopCnt(bb_attack & (bb_zone & opp_takes));
+            }
         }
 
         cnt = BB.PopCnt(bb_control & ~bb_excluded);                        // get mobility count
@@ -238,19 +284,19 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
 
         // FILE EVALUATION:
 
-        bb_file = BB.FillNorth(SqBb(sq)) | BB.FillSouth(SqBb(sq));   // get file
+        bb_file = file_bb[sq];                              // get file
 
-        if (bb_file & p->Queens(op)) {                      // enemy queen on rook's file
+        if (bb_file & opp_queens) {                      // enemy queen on rook's file
             lines_mg += Par.values[ROQ_MG];
             lines_eg += Par.values[ROQ_EG];
         }
 
-        if (!(bb_file & p->Pawns(sd))) {                    // no own pawns on that file
-            if (!(bb_file & p->Pawns(op))) {
+        if (!(bb_file & own_pawns)) {                    // no own pawns on that file
+            if (!(bb_file & opp_pawns)) {
                 lines_mg += Par.values[ROF_MG];
                 lines_eg += Par.values[ROF_EG];
             } else {                                             // half-open file...
-                if (bb_file & (p->Pawns(op) & e->p_takes[op])) { // ...with defended enemy pawn
+                if (bb_file & (opp_pawns & opp_takes)) {     // ...with defended enemy pawn
                     lines_mg += Par.values[RBH_MG];
                     lines_eg += Par.values[RBH_EG];
                 } else {                                         // ...with undefended enemy pawn
@@ -263,8 +309,8 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
         // Rook on the 7th rank attacking pawns or cutting off enemy king
 
         if (SqBb(sq) & bb_rel_rank[sd][RANK_7]) {                // rook on 7th rank
-            if (p->Pawns(op) & bb_rel_rank[sd][RANK_7]           // attacking enemy pawns
-            ||  p->Kings(op) & bb_rel_rank[sd][RANK_8]) {        // or cutting off enemy king
+            if (opp_pawns & bb_rel_rank[sd][RANK_7]           // attacking enemy pawns
+            ||  opp_kings & bb_rel_rank[sd][RANK_8]) {        // or cutting off enemy king
                 lines_mg += Par.values[RSR_MG];
                 lines_eg += Par.values[RSR_EG];
                 r_on_7th++;
@@ -283,17 +329,19 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
         tropism_mg += Par.values[QTR_MG] * Dist.bonus[sq][king_sq];
         tropism_eg += Par.values[QTR_EG] * Dist.bonus[sq][king_sq];
 
-        if (SqBb(sq) & Mask.away[sd]) {                     // forwardness (based on Toga II 3.0)
+        if (SqBb(sq) & away) {                     // forwardness (based on Toga II 3.0)
             fwd_weight += Par.values[Q_FWD];
             fwd_cnt += 1;
         }
 
-        bb_control = BB.QueenAttacks(p->OccBb(), sq);       // get control bitboard
+        U64 b_ctrl = BB.BishAttacks(occ, sq);
+        U64 r_ctrl = BB.RookAttacks(occ, sq);
+        bb_control = b_ctrl | r_ctrl;                       // get control bitboard
         e->all_att[sd] |= bb_control;                       // update attack map
         if (bb_control & q_checks) {                        // check threat bonus
             e->att[sd] += Par.values[Q_CHK];
 
-            bb_contact = bb_control & BB.KingAttacks(king_sq);  // queen contact checks
+            bb_contact = bb_control & bb_king_att;          // queen contact checks
             while (bb_contact) {
                 int contactSq = BB.PopFirstBit(&bb_contact);    // find potential contact check square
                 if (p->Swap(sq, contactSq) >= 0) {              // if check doesn't lose material, evaluate
@@ -303,13 +351,16 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
             }
         }
 
-        bb_attack  = BB.BishAttacks(p->OccBb() ^ p->DiagMovers(sd), sq);
-        bb_attack |= BB.RookAttacks(p->OccBb() ^ p->StraightMovers(sd), sq);
+        bb_attack = 0;
+        if (bish_reach[sq] & bb_zone)
+            bb_attack |= (own_diag == SqBb(sq)) ? b_ctrl : BB.BishAttacks(occ ^ own_diag, sq);
+        if (rook_reach[sq] & bb_zone)
+            bb_attack |= (own_straight == SqBb(sq)) ? r_ctrl : BB.RookAttacks(occ ^ own_straight, sq);
 
         if (bb_attack & bb_zone) {                          // evaluate king attacks
             e->wood[sd]++;
-            e->att[sd] += Par.values[Q_ATT1] * BB.PopCnt(bb_attack & (bb_zone & ~e->p_takes[op]));
-            e->att[sd] += Par.values[Q_ATT2] * BB.PopCnt(bb_attack & (bb_zone & e->p_takes[op]));
+            e->att[sd] += Par.values[Q_ATT1] * BB.PopCnt(bb_attack & (bb_zone & ~opp_takes));
+            e->att[sd] += Par.values[Q_ATT2] * BB.PopCnt(bb_attack & (bb_zone & opp_takes));
         }
 
         cnt = BB.PopCnt(bb_control & ~bb_excluded);         // get mobility count
@@ -317,8 +368,8 @@ void cEngine::EvaluatePieces(POS *p, eData *e, eColor sd) {
         mob_eg += Par.q_mob_eg[cnt];
 
         if (SqBb(sq) & bb_rel_rank[sd][RANK_7]) {           // queen on 7th rank
-            if (p->Pawns(op) & bb_rel_rank[sd][RANK_7]      // attacking enemy pawns
-            ||  p->Kings(op) & bb_rel_rank[sd][RANK_8]) {   // or cutting off enemy king
+            if (opp_pawns & bb_rel_rank[sd][RANK_7]      // attacking enemy pawns
+            ||  opp_kings & bb_rel_rank[sd][RANK_8]) {   // or cutting off enemy king
                 lines_mg += Par.values[QSR_MG];
                 lines_eg += Par.values[QSR_EG];
             }
@@ -379,29 +430,32 @@ void cEngine::EvaluatePawns(POS *p, eData *e, eColor sd) {
     int mass_mg = 0;
     int mass_eg = 0;
 
-    bb_pieces = p->Pawns(sd);
+    const U64 own_p = p->Pawns(sd);
+    const U64 opp_p = p->Pawns(op);
+
+    bb_pieces = own_p;
     while (bb_pieces) {
 
         // Set data and flags
 
         sq = BB.PopFirstBit(&bb_pieces);
         front_span = BB.GetFrontSpan(SqBb(sq), sd);
-        fl_unopposed = ((front_span & p->Pawns(op)) == 0);
-        fl_phalanx = (BB.ShiftSideways(SqBb(sq)) & p->Pawns(sd));
+        fl_unopposed = ((front_span & opp_p) == 0);
+        fl_phalanx = (BB.ShiftSideways(SqBb(sq)) & own_p);
         fl_defended = (SqBb(sq) & e->p_takes[sd]);
 
         // Candidate passers
 
         if (fl_unopposed) {
             if (fl_phalanx || fl_defended) {
-                if (BB.PopCnt((Mask.passed[sd][sq] & p->Pawns(op))) == 1)
+                if (BB.PopCnt((Mask.passed[sd][sq] & opp_p)) == 1)
                     AddPawns(e, sd, Par.cand_bonus_mg[sd][Rank(sq)], Par.cand_bonus_eg[sd][Rank(sq)]);
             }
         }
 
         // Doubled pawn
 
-        if (front_span & p->Pawns(sd))
+        if (front_span & own_p)
             AddPawns(e, sd, Par.values[DB_MID], Par.values[DB_END]);
 
         // Supported pawn
@@ -417,9 +471,9 @@ void cEngine::EvaluatePawns(POS *p, eData *e, eColor sd) {
 
         // Isolated and weak pawn
 
-        if (!(Mask.adjacent[File(sq)] & p->Pawns(sd)))
+        if (!(Mask.adjacent[File(sq)] & own_p))
             AddPawns(e, sd, Par.values[ISO_MG] + Par.values[ISO_OF] * fl_unopposed, Par.values[ISO_EG]);
-        else if (!(Mask.supported[sd][sq] & p->Pawns(sd)))
+        else if (!(Mask.supported[sd][sq] & own_p))
             AddPawns(e, sd, Par.backward_malus_mg[File(sq)] + Par.values[BK_OPE] * fl_unopposed, Par.values[BK_END]);
     }
 
@@ -434,6 +488,16 @@ void cEngine::EvaluatePassers(POS *p, eData *e, eColor sd) {
     int mg_tot = 0;
     int eg_tot = 0;
 
+    const U64 occ = p->OccBb();
+    const U64 opp_pawns = p->Pawns(op);
+    const U64 opp_minors = p->Bishops(op) | p->Knights(op);
+    const U64 opp_can_take = e->p_can_take[op];
+    const int opp_king_sq = p->mKingSq[op];
+    const int own_king_sq = p->mKingSq[sd];
+    const U64 own_takes = e->p_takes[sd];
+    const U64 all_att_own = e->all_att[sd];
+    const U64 all_att_opp = e->all_att[op];
+
     bb_pieces = p->Pawns(sd);
     while (bb_pieces) {
         sq = BB.PopFirstBit(&bb_pieces);
@@ -442,15 +506,15 @@ void cEngine::EvaluatePassers(POS *p, eData *e, eColor sd) {
 
         // pawn can attack enemy piece
 
-        if (!(bb_stop & p->OccBb())) {
-            if (!(bb_stop & e->p_can_take[op])) {
-                if (BB.GetPawnControl(bb_stop, sd) & (p->Bishops(op) | p->Knights(op)))
+        if (!(bb_stop & occ)) {
+            if (!(bb_stop & opp_can_take)) {
+                if (BB.GetPawnControl(bb_stop, sd) & opp_minors)
                     Add(e, sd, Par.values[P_THR]);
                 if (bb_pawn & (RANK_2_BB | RANK_7_BB)) { // possible attack by a double pawn move
                     U64 next = BB.ShiftFwd(bb_stop, sd);
-                    if (!(next & p->OccBb())) {
-                        if (!(next & e->p_can_take[op])) {
-                            if (BB.GetPawnControl(next, sd) & (p->Bishops(op) | p->Knights(op)))
+                    if (!(next & occ)) {
+                        if (!(next & opp_can_take)) {
+                            if (BB.GetPawnControl(next, sd) & opp_minors)
                                 Add(e, sd, Par.values[P_THR]);
                         }
                     }
@@ -460,27 +524,27 @@ void cEngine::EvaluatePassers(POS *p, eData *e, eColor sd) {
 
         // passed pawns
 
-        if (!(Mask.passed[sd][sq] & p->Pawns(op))) {
+        if (!(Mask.passed[sd][sq] & opp_pawns)) {
             mul = 100;
 
-            if (bb_pawn & e->p_takes[sd]) mul += Par.values[P_DEFMUL];
-            if (bb_stop & e->p_takes[sd]) mul += Par.values[P_STOPMUL];
+            if (bb_pawn & own_takes) mul += Par.values[P_DEFMUL];
+            if (bb_stop & own_takes) mul += Par.values[P_STOPMUL];
 
-            if (bb_stop & p->OccBb()) mul -= Par.values[P_BL_MUL];   // blocked passers score less
+            if (bb_stop & occ) mul -= Par.values[P_BL_MUL];   // blocked passers score less
 
-            else if ((bb_stop & e->all_att[sd])  // our control of stop square
-                 && (bb_stop & ~e->all_att[op])) mul += Par.values[P_OURSTOP_MUL];
+            else if ((bb_stop & all_att_own)  // our control of stop square
+                 && (bb_stop & ~all_att_opp)) mul += Par.values[P_OURSTOP_MUL];
 
-            else if ((bb_stop & e->all_att[op])  // opp control of stop square
-                 && (bb_stop & ~e->all_att[sd])) mul -= Par.values[P_OPPSTOP_MUL];
+            else if ((bb_stop & all_att_opp)  // opp control of stop square
+                 && (bb_stop & ~all_att_own)) mul -= Par.values[P_OPPSTOP_MUL];
 
             // in the midgame, we use just a bonus from the table
             // in the endgame, passed pawn attracts both kings.
 
             mg_tmp = Par.passed_bonus_mg[sd][Rank(sq)];
             eg_tmp = Par.passed_bonus_eg[sd][Rank(sq)]
-                     - ((Par.passed_bonus_eg[sd][Rank(sq)] * Dist.bonus[sq][p->mKingSq[op]]) / 30)
-                     + ((Par.passed_bonus_eg[sd][Rank(sq)] * Dist.bonus[sq][p->mKingSq[sd]]) / 90);
+                     - ((Par.passed_bonus_eg[sd][Rank(sq)] * Dist.bonus[sq][opp_king_sq]) / 30)
+                     + ((Par.passed_bonus_eg[sd][Rank(sq)] * Dist.bonus[sq][own_king_sq]) / 90);
 
             mg_tot += (mg_tmp * mul) / 100;
             eg_tot += (eg_tmp * mul) / 100;
@@ -497,21 +561,26 @@ void cEngine::EvaluateUnstoppable(eData *e, POS *p) {
     int b_dist = 8;
     int sq, king_sq, pawn_sq, tempo, prom_dist;
 
+    const U64 w_pawns = p->Pawns(WC);
+    const U64 b_pawns = p->Pawns(BC);
+    const U64 w_kings = p->Kings(WC);
+    const U64 b_kings = p->Kings(BC);
+
     // White unstoppable passers
 
     if (p->mCnt[BC][N] + p->mCnt[BC][B] + p->mCnt[BC][R] + p->mCnt[BC][Q] == 0) {
         king_sq = p->KingSq(BC);
         if (p->mSide == BC) tempo = 1; else tempo = 0;
-        bb_pieces = p->Pawns(WC);
+        bb_pieces = w_pawns;
         while (bb_pieces) {
             sq = BB.PopFirstBit(&bb_pieces);
-            if (!(Mask.passed[WC][sq] & p->Pawns(BC))) {
+            if (!(Mask.passed[WC][sq] & b_pawns)) {
                 bb_span = BB.GetFrontSpan(SqBb(sq), WC);
                 pawn_sq = ((WC - 1) & 56) + (sq & 7);
                 prom_dist = Min(5, Dist.metric[sq][pawn_sq]);
 
                 if (prom_dist < (Dist.metric[king_sq][pawn_sq] - tempo)) {
-                    if (bb_span & p->Kings(WC)) prom_dist++;
+                    if (bb_span & w_kings) prom_dist++;
                     w_dist = Min(w_dist, prom_dist);
                 }
             }
@@ -523,16 +592,16 @@ void cEngine::EvaluateUnstoppable(eData *e, POS *p) {
     if (p->mCnt[WC][N] + p->mCnt[WC][B] + p->mCnt[WC][R] + p->mCnt[WC][Q] == 0) {
         king_sq = p->KingSq(WC);
         if (p->mSide == WC) tempo = 1; else tempo = 0;
-        bb_pieces = p->Pawns(BC);
+        bb_pieces = b_pawns;
         while (bb_pieces) {
             sq = BB.PopFirstBit(&bb_pieces);
-            if (!(Mask.passed[BC][sq] & p->Pawns(WC))) {
+            if (!(Mask.passed[BC][sq] & w_pawns)) {
                 bb_span = BB.GetFrontSpan(SqBb(sq), BC);
                 pawn_sq = ((BC - 1) & 56) + (sq & 7);
                 prom_dist = Min(5, Dist.metric[sq][pawn_sq]);
 
                 if (prom_dist < (Dist.metric[king_sq][pawn_sq] - tempo)) {
-                    if (bb_span & p->Kings(BC)) prom_dist++;
+                    if (bb_span & b_kings) prom_dist++;
                     b_dist = Min(b_dist, prom_dist);
                 }
             }
@@ -579,19 +648,25 @@ void cEngine::EvaluateThreats(POS *p, eData *e, eColor sd) {
     int eg = 0;
     eColor op = ~sd;
 
-    U64 bb_undefended = p->mClBb[op];
-    U64 bb_threatened = bb_undefended & e->p_takes[sd];
-    U64 bb_defended = bb_undefended & e->all_att[op];
-    U64 bb_hanging = bb_undefended & ~e->p_takes[op];
+    const U64 all_att_own = e->all_att[sd];
+    const U64 all_att_opp = e->all_att[op];
+    const U64 ev_att_own = e->ev_att[sd];
+    const U64 opp_takes = e->p_takes[op];
+    const U64 own_takes = e->p_takes[sd];
 
-    bb_undefended &= ~e->all_att[sd];
-    bb_undefended &= ~e->all_att[op];
+    U64 bb_undefended = p->mClBb[op];
+    U64 bb_threatened = bb_undefended & own_takes;
+    U64 bb_defended = bb_undefended & all_att_opp;
+    U64 bb_hanging = bb_undefended & ~opp_takes;
+
+    bb_undefended &= ~all_att_own;
+    bb_undefended &= ~all_att_opp;
 
     bb_hanging |= bb_threatened;     // piece attacked by our pawn isn't well defended
-    bb_hanging &= e->all_att[sd];    // hanging piece has to be attacked
+    bb_hanging &= all_att_own;      // hanging piece has to be attacked
 
-    bb_defended &= e->ev_att[sd];    // N, B, R attacks (pieces attacked by pawns are scored as hanging)
-    bb_defended &= ~e->p_takes[sd];  // no defense against pawn attack
+    bb_defended &= ev_att_own;      // N, B, R attacks (pieces attacked by pawns are scored as hanging)
+    bb_defended &= ~own_takes;      // no defense against pawn attack
 
 	const int att_on_hang_mg[7] = {  0, 15, 15, 17, 25,  0,   0 };
 	const int att_on_hang_eg[7] = {  0, 23, 23, 25, 33,  0,   0 };
@@ -634,7 +709,7 @@ int cEngine::Evaluate(POS *p, eData *e) {
 
     // Try retrieving score from per-thread eval hashtable
 
-    int addr = p->mHashKey % EVAL_HASH_SIZE;
+    int addr = (int)(p->mHashKey & (EVAL_HASH_SIZE - 1)); // power-of-two size: & == %
 
     if (mEvalTT[addr].key == p->mHashKey) {
         int sc = mEvalTT[addr].score;
@@ -650,19 +725,28 @@ int cEngine::Evaluate(POS *p, eData *e) {
 	e->att[WC] = e->att[BC] = 0;
 	e->wood[WC] = e->wood[BC] = 0;
 
-    // Init helper bitboards (pawn info)
+    // Init helper bitboards (pawn info) — cached per pawn key (pawn maps
+    // depend only on pawn placement)
 
-    e->p_takes[WC] = BB.GetWPControl(p->Pawns(WC));
-    e->p_takes[BC] = BB.GetBPControl(p->Pawns(BC));
-    e->p_can_take[WC] = BB.FillNorth(e->p_takes[WC]);
-    e->p_can_take[BC] = BB.FillSouth(e->p_takes[BC]);
-    e->two_pawns_take[WC] = BB.GetDoubleWPControl(p->Pawns(WC));
-    e->two_pawns_take[BC] = BB.GetDoubleBPControl(p->Pawns(BC));
+    const U64 w_pawns = p->Pawns(WC);
+    const U64 b_pawns = p->Pawns(BC);
+    const int w_king_sq = p->KingSq(WC);
+    const int b_king_sq = p->KingSq(BC);
+
+    if (!GetCachedPawnMaps(p, e)) {
+        e->p_takes[WC] = BB.GetWPControl(w_pawns);
+        e->p_takes[BC] = BB.GetBPControl(b_pawns);
+        e->p_can_take[WC] = BB.FillNorth(e->p_takes[WC]);
+        e->p_can_take[BC] = BB.FillSouth(e->p_takes[BC]);
+        e->two_pawns_take[WC] = BB.GetDoubleWPControl(w_pawns);
+        e->two_pawns_take[BC] = BB.GetDoubleBPControl(b_pawns);
+        StorePawnMaps(p, e);
+    }
 
     // Init or clear attack maps
 
-    e->all_att[WC] = e->p_takes[WC] | BB.KingAttacks(p->KingSq(WC));
-    e->all_att[BC] = e->p_takes[BC] | BB.KingAttacks(p->KingSq(BC));
+    e->all_att[WC] = e->p_takes[WC] | BB.KingAttacks(w_king_sq);
+    e->all_att[BC] = e->p_takes[BC] | BB.KingAttacks(b_king_sq);
     e->ev_att[WC] = 0ULL;
     e->ev_att[BC] = 0ULL;
 
@@ -718,8 +802,8 @@ int cEngine::Evaluate(POS *p, eData *e) {
                 // Pieces in the enemy king's neighbourhood turn pressure into
                 // an attack. One piece near the king is pressure, not an attack.
                 int near = 0;
-                U64 all_our = p->mClBb[sd] & ~p->Pawns(sd);
-                int opp_king = p->KingSq(op);
+                U64 all_our = p->mClBb[sd] & ~(sd == WC ? w_pawns : b_pawns);
+                int opp_king = sd == WC ? b_king_sq : w_king_sq;
                 while (all_our) {
                     int sq = BB.PopFirstBit(&all_our);
                     if (Dist.metric[sq][opp_king] < 4) near++;
@@ -739,12 +823,12 @@ int cEngine::Evaluate(POS *p, eData *e) {
                 // few defenders left, a broken shield, our pieces still near.
                 // Same deficit taper as initiative, so desperadoes starve.
                 int defenders = 0;
-                U64 opp_pieces = p->mClBb[op] & ~p->Pawns(op);
+                U64 opp_pieces = p->mClBb[op] & ~(op == WC ? w_pawns : b_pawns);
                 while (opp_pieces) {
                     int dsq = BB.PopFirstBit(&opp_pieces);
                     if (Dist.metric[dsq][opp_king] < 3) defenders++;
                 }
-                int shield_op = BB.PopCnt(p->Pawns(op) &
+                int shield_op = BB.PopCnt((op == WC ? w_pawns : b_pawns) &
                     (Mask.ks_castle[op] | Mask.qs_castle[op]));
                 int exposed = 6 - Min(6, shield_op);
                 int hcap = Par.values[W_HUNT];
@@ -768,7 +852,7 @@ int cEngine::Evaluate(POS *p, eData *e) {
                 int tension = BB.PopCnt(e->all_att[sd] & p->mClBb[op]);
                 // Each castle mask has 6 squares; only the three rank-2/7
                 // squares can hold a pawn, so the shield maxes out at 6.
-                int shield = BB.PopCnt(p->Pawns(op) & (Mask.ks_castle[op] | Mask.qs_castle[op]));
+                int shield = BB.PopCnt((op == WC ? w_pawns : b_pawns) & (Mask.ks_castle[op] | Mask.qs_castle[op]));
                 int exposed = 6 - Min(6, shield);
                 int forest = Min(16, tension + exposed);
                 Add(e, sd, (cap * forest) / 16, (cap * forest) / 32);
