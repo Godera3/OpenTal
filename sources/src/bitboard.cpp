@@ -18,6 +18,9 @@ If not, see <http://www.gnu.org/licenses/>.
 #include "rodent.h"
 #include "magicmoves.h"
 #include <cstdio>
+#if defined(__BMI2__)
+#include <immintrin.h>
+#endif
 
 void PrintBb(U64 bbTest) {
 
@@ -31,7 +34,9 @@ void PrintBb(U64 bbTest) {
 
 void cBitBoard::Init() {
 
-#ifdef USE_MAGIC
+#if defined(__BMI2__)
+    InitPext();
+#elif defined(USE_MAGIC)
     initmagicmoves();
 #endif
 
@@ -215,8 +220,7 @@ U64 cBitBoard::PawnAttacks(eColor sd, int sq) {
     return p_attacks[sd][sq];
 }
 
-#ifndef USE_MAGIC
-
+#if !defined(USE_MAGIC) || defined(__BMI2__)
 U64 cBitBoard::FillOcclSouth(U64 bb_start, U64 bb_block) {
 
     bb_start |= bb_block & (bb_start >> 8);
@@ -309,9 +313,53 @@ U64 cBitBoard::KnightAttacks(int sq) {
     return n_attacks[sq];
 }
 
+#if defined(__BMI2__)
+// Classical (fill-based) slider attacks, used only to build the PEXT tables at startup
+U64 cBitBoard::ClassicalRookAttacks(U64 occ, int sq) {
+    U64 bb_start = SqBb(sq);
+    return ShiftNorth(FillOcclNorth(bb_start, ~occ))
+         | ShiftSouth(FillOcclSouth(bb_start, ~occ))
+         | ShiftEast(FillOcclEast(bb_start, ~occ))
+         | ShiftWest(FillOcclWest(bb_start, ~occ));
+}
+
+U64 cBitBoard::ClassicalBishAttacks(U64 occ, int sq) {
+    U64 bb_start = SqBb(sq);
+    return ShiftNE(FillOcclNE(bb_start, ~occ))
+         | ShiftNW(FillOcclNW(bb_start, ~occ))
+         | ShiftSE(FillOcclSE(bb_start, ~occ))
+         | ShiftSW(FillOcclSW(bb_start, ~occ));
+}
+
+void cBitBoard::InitPext() {
+    // Reuse the magic masks: they are the ray squares minus the board edges,
+    // which is exactly the occupancy set that matters for slider attacks.
+    for (int sq = 0; sq < 64; sq++) {
+        mPextRMask[sq] = magicmoves_r_mask[sq];
+        mPextBMask[sq] = magicmoves_b_mask[sq];
+
+        U64 rmask = mPextRMask[sq];
+        U64 sub = 0;
+        do {
+            mPextRAtt[sq][_pext_u64(sub, rmask)] = ClassicalRookAttacks(sub, sq);
+            sub = (sub - rmask) & rmask;
+        } while (sub);
+
+        U64 bmask = mPextBMask[sq];
+        sub = 0;
+        do {
+            mPextBAtt[sq][_pext_u64(sub, bmask)] = ClassicalBishAttacks(sub, sq);
+            sub = (sub - bmask) & bmask;
+        } while (sub);
+    }
+}
+#endif
+
 U64 cBitBoard::RookAttacks(U64 bb_occ, int sq) {
 
-#ifdef USE_MAGIC
+#if defined(__BMI2__)
+    return mPextRAtt[sq][_pext_u64(bb_occ, mPextRMask[sq])];
+#elif defined(USE_MAGIC)
     return Rmagic(sq, bb_occ);
 #else
     U64 bb_start = SqBb(sq);
@@ -324,7 +372,10 @@ U64 cBitBoard::RookAttacks(U64 bb_occ, int sq) {
 }
 
 U64 cBitBoard::BishAttacks(U64 bb_occ, int sq) {
-#ifdef USE_MAGIC
+
+#if defined(__BMI2__)
+    return mPextBAtt[sq][_pext_u64(bb_occ, mPextBMask[sq])];
+#elif defined(USE_MAGIC)
     return Bmagic(sq, bb_occ);
 #else
     U64 bb_start = SqBb(sq);
@@ -338,7 +389,10 @@ U64 cBitBoard::BishAttacks(U64 bb_occ, int sq) {
 
 U64 cBitBoard::QueenAttacks(U64 bb_occ, int sq) {
 
-#ifdef USE_MAGIC
+#if defined(__BMI2__)
+    return mPextRAtt[sq][_pext_u64(bb_occ, mPextRMask[sq])]
+         | mPextBAtt[sq][_pext_u64(bb_occ, mPextBMask[sq])];
+#elif defined(USE_MAGIC)
     return Rmagic(sq, bb_occ) | Bmagic(sq, bb_occ);
 #else
     return RookAttacks(bb_occ, sq) | BishAttacks(bb_occ, sq);

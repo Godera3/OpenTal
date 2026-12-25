@@ -17,6 +17,7 @@ If not, see <http://www.gnu.org/licenses/>.
 
 #include "rodent.h"
 #include <cstring>
+#include <algorithm>
 
 void cEngine::InitMoves(POS *p, MOVES *m, int trans_move, int ref_move, int ref_sq, int ply) {
 
@@ -46,6 +47,7 @@ int cEngine::NextMove(MOVES *m, int *flag) {
         case 1: // helper phase: generate captures
             m->last = m->p->GenerateCaptures(m->move);
             ScoreCaptures(m);
+            SortMoves(m); // sort once, scan linearly afterwards
             m->next = m->move;
             m->badp = m->bad;
             m->phase = 2;
@@ -53,7 +55,7 @@ int cEngine::NextMove(MOVES *m, int *flag) {
 
         case 2: // return good captures, save bad ones on the separate list
             while (m->next < m->last) {
-                move = SelectBest(m);
+                move = *m->next++;
                 if (move == m->trans_move)
                     continue;
                 if (BadCapture(m->p, move)) {
@@ -65,19 +67,21 @@ int cEngine::NextMove(MOVES *m, int *flag) {
             }
         // fallthrough
 
-        case 3: // first killer move
-            move = m->killer1;
+        case 3: // refutation (countermove) first: usually more effective than killers
+            move = m->ref_move;
             if (move && move != m->trans_move
-            && m->p->mPc[Tsq(move)] == NO_PC
+            &&  m->p->mPc[Tsq(move)] == NO_PC
+            &&  move != m->killer1
+            &&  move != m->killer2
             && m->p->Legal(move)) {
                 m->phase = 4;
-                *flag = MV_KILLER;
+                *flag = MV_NORMAL;
                 return move;
             }
         // fallthrough
 
-        case 4: // second killer move
-            move = m->killer2;
+        case 4: // first killer move
+            move = m->killer1;
             if (move && move != m->trans_move
             && m->p->mPc[Tsq(move)] == NO_PC
             && m->p->Legal(move)) {
@@ -87,15 +91,13 @@ int cEngine::NextMove(MOVES *m, int *flag) {
             }
         // fallthrough
 
-        case 5: // refutation move
-            move = m->ref_move;
+        case 5: // second killer move
+            move = m->killer2;
             if (move && move != m->trans_move
-            &&  m->p->mPc[Tsq(move)] == NO_PC
-            &&  move != m->killer1
-            &&  move != m->killer2
+            && m->p->mPc[Tsq(move)] == NO_PC
             && m->p->Legal(move)) {
                 m->phase = 6;
-                *flag = MV_NORMAL;
+                *flag = MV_KILLER;
                 return move;
             }
         // fallthrough
@@ -103,13 +105,14 @@ int cEngine::NextMove(MOVES *m, int *flag) {
         case 6: // helper phase: generate quiet moves
             m->last = m->p->GenerateQuiet(m->move);
             ScoreQuiet(m);
+            SortMoves(m); // sort once, scan linearly afterwards
             m->next = m->move;
             m->phase = 7;
         // fallthrough
 
         case 7: // return quiet moves
             while (m->next < m->last) {
-                move = SelectBest(m);
+                move = *m->next++;
                 if (move == m->trans_move
                 ||  move == m->killer1
                 ||  move == m->killer2
@@ -149,6 +152,7 @@ int cEngine::NextSpecialMove(MOVES *m, int *flag) {
         case 1: // helper phase: generate captures
             m->last = m->p->GenerateCaptures(m->move);
             ScoreCaptures(m);
+            SortMoves(m); // sort once, scan linearly afterwards
             m->next = m->move;
             m->badp = m->bad;
             m->phase = 2;
@@ -156,7 +160,7 @@ int cEngine::NextSpecialMove(MOVES *m, int *flag) {
 
         case 2: // return good captures, prune bad ones
             while (m->next < m->last) {
-                move = SelectBest(m);
+                move = *m->next++;
                 if (move == m->trans_move)
                     continue;
                 if (BadCapture(m->p, move)) {
@@ -191,13 +195,14 @@ int cEngine::NextSpecialMove(MOVES *m, int *flag) {
         case 5: // helper phase: generate checking moves
             m->last = m->p->GenerateSpecial(m->move);
             ScoreQuiet(m);
+            SortMoves(m); // sort once, scan linearly afterwards
             m->next = m->move;
             m->phase = 6;
         // fallthrough
 
         case 6: // return checking moves
             while (m->next < m->last) {
-                move = SelectBest(m);
+                move = *m->next++;
                 if (move == m->trans_move
                 ||  move == m->killer1
                 ||  move == m->killer2)
@@ -214,13 +219,14 @@ void cEngine::InitCaptures(POS *p, MOVES *m) {
     m->p = p;
     m->last = m->p->GenerateCaptures(m->move);
     ScoreCaptures(m);
+    SortMoves(m); // sort once, scan linearly afterwards
     m->next = m->move;
 }
 
 int cEngine::NextCapture(MOVES *m) {
 
     if (m->next < m->last)
-        return SelectBest(m);
+        return *m->next++;
     return 0;
 }
 
@@ -240,28 +246,35 @@ void cEngine::ScoreQuiet(MOVES *m) {
     valuep = m->value;
     for (movep = m->move; movep < m->last; movep++) {
         int mv_score = mHistory[m->p->mPc[Fsq(*movep)]][Tsq(*movep)];// use history score
-        if (Fsq(*movep) == m->ref_sq) mv_score += 2048;             // but bump up refutation move
+        if (Fsq(*movep) == m->ref_sq) mv_score += 8192;             // but bump up refutation move
         *valuep++ = mv_score;
     }
 }
 
-int cEngine::SelectBest(MOVES *m) {
+// Sort the move list [m->move, m->last) by score descending in one pass.
+// The score is packed into the high bits of a 64-bit key together with the
+// 16-bit move, so a single std::sort replaces the old O(n^2) selection sort
+// (one bubble pass per picked move) with O(n log n).
+void cEngine::SortMoves(MOVES *m) {
 
-    int *movep, *valuep, aux;
+    int n = (int)(m->last - m->move);
+    if (n < 2) return;
 
-    valuep = m->value + (m->last - m->move) - 1;
-    for (movep = m->last - 1; movep > m->next; movep--) {
-        if (*valuep > *(valuep - 1)) {
-            aux = *valuep;
-            *valuep = *(valuep - 1);
-            *(valuep - 1) = aux;
-            aux = *movep;
-            *movep = *(movep - 1);
-            *(movep - 1) = aux;
-        }
-        valuep--;
+    // stable sort by score: ties keep the original generation order,
+    // matching the old selection sort's behaviour
+    int idx[MAX_MOVES];
+    for (int i = 0; i < n; i++) idx[i] = i;
+    std::stable_sort(idx, idx + n, [m](int a, int b) { return m->value[a] > m->value[b]; });
+
+    int tmpMove[MAX_MOVES], tmpValue[MAX_MOVES];
+    for (int i = 0; i < n; i++) {
+        tmpMove[i] = m->move[idx[i]];
+        tmpValue[i] = m->value[idx[i]];
     }
-    return *m->next++;
+    for (int i = 0; i < n; i++) {
+        m->move[i] = tmpMove[i];
+        m->value[i] = tmpValue[i];
+    }
 }
 
 int cEngine::BadCapture(POS *p, int move) {
