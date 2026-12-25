@@ -18,6 +18,10 @@ If not, see <http://www.gnu.org/licenses/>.
 #include "rodent.h"
 #include <cmath>
 
+// Delta pruning margin in quiescence: captures that cannot raise alpha
+// even by their full material gain plus this margin are skipped.
+static const int Q_DELTA_MARGIN = 200;
+
 // QuiescenceChecks() allows the engine to consider most of the checking moves
 // as well as special quiet moves (hash and killers). It improves engines'
 // tactical awareness near the leaves and after a null move.
@@ -210,6 +214,7 @@ int cEngine::Quiesce(POS *p, int ply, int alpha, int beta, int *pv) {
     MOVES m[1];
     UNDO u[1];
     eData e;
+    bool is_pv = (alpha != beta - 1);
 
     // USE DEDICATED EVASION SEARCH WHEN IN CHECK
 
@@ -242,6 +247,12 @@ int cEngine::Quiesce(POS *p, int ply, int alpha, int beta, int *pv) {
     if (best >= beta) return best;
     if (best > alpha) alpha = best;
 
+    // TRANSPOSITION TABLE PROBE (depth 0 entries can cut off quiescence)
+    int hashFlag, tt_move = 0, tt_score = 0;
+    if (Trans.Retrieve(p->mHashKey, &tt_move, &tt_score, &hashFlag, alpha, beta, 0, ply)) {
+        if (!is_pv) return tt_score;
+    }
+
     InitCaptures(p, m);
 
     // MAIN LOOP
@@ -257,7 +268,7 @@ int cEngine::Quiesce(POS *p, int ply, int alpha, int beta, int *pv) {
             // Account for promotion gain: promotion to queen adds ~850 cp over pawn value
             int capture_gain = tp_value[p->TpOnSq(Tsq(move))];
             if (IsProm(move)) capture_gain += tp_value[Q] - tp_value[P]; // promotion bonus
-            if (floor + capture_gain + 150 < alpha_floor) continue;
+            if (floor + capture_gain + Q_DELTA_MARGIN < alpha_floor) continue;
 
             // 2. Prune captures that probably lose material
 
@@ -285,6 +296,12 @@ int cEngine::Quiesce(POS *p, int ply, int alpha, int beta, int *pv) {
             }
         }
     }
+
+    // SAVE RESULT IN THE TRANSPOSITION TABLE (depth 0 = quiescence entry)
+    if (*pv)
+        Trans.Store(p->mHashKey, *pv, best, (best > alpha_floor) ? EXACT : UPPER, 0, ply);
+    else
+        Trans.Store(p->mHashKey,   0, best, UPPER, 0, ply);
 
     return best;
 }
