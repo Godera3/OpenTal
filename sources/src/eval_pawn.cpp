@@ -18,6 +18,45 @@ If not, see <http://www.gnu.org/licenses/>.
 #include "rodent.h"
 #include <cstring>
 
+// Pawn-derived bitboards (p_takes, p_can_take, two_pawns_take) depend only on
+// pawn placement, i.e. exactly on mPawnKey. Cache them per thread keyed by the
+// pawn key so a repeat pawn structure skips recomputing them. Exact: a key
+// match implies identical pawn placement, hence identical maps.
+namespace {
+struct PawnMapEntry {
+    U64 key;
+    U64 p_takes[2];
+    U64 p_can_take[2];
+    U64 two_pawns_take[2];
+};
+constexpr int PAWN_MAP_SIZE = 1 << 16;
+thread_local PawnMapEntry g_pawnMaps[PAWN_MAP_SIZE];
+}
+
+bool GetCachedPawnMaps(const POS *p, eData *e) {
+    PawnMapEntry &en = g_pawnMaps[p->mPawnKey & (PAWN_MAP_SIZE - 1)];
+    if (en.key != p->mPawnKey) return false;
+    e->p_takes[WC] = en.p_takes[WC];
+    e->p_takes[BC] = en.p_takes[BC];
+    e->p_can_take[WC] = en.p_can_take[WC];
+    e->p_can_take[BC] = en.p_can_take[BC];
+    e->two_pawns_take[WC] = en.two_pawns_take[WC];
+    e->two_pawns_take[BC] = en.two_pawns_take[BC];
+    return true;
+}
+
+void StorePawnMaps(const POS *p, const eData *e) {
+    PawnMapEntry &en = g_pawnMaps[p->mPawnKey & (PAWN_MAP_SIZE - 1)];
+    en.key = p->mPawnKey;
+    en.p_takes[WC] = e->p_takes[WC];
+    en.p_takes[BC] = e->p_takes[BC];
+    en.p_can_take[WC] = e->p_can_take[WC];
+    en.p_can_take[BC] = e->p_can_take[BC];
+    en.two_pawns_take[WC] = e->two_pawns_take[WC];
+    en.two_pawns_take[BC] = e->two_pawns_take[BC];
+}
+
+
 static const int empty_ks[64] = {
     0,   0,   0,   0,   0, -10, -20, -30,
     0,   0,   0,   0,   0, -10, -20, -30,
@@ -49,7 +88,7 @@ void cEngine::EvaluatePawnStruct(POS *p, eData *e) {
 
     // Try to retrieve score from pawn hashtable
 
-    int addr = p->mPawnKey % PAWN_HASH_SIZE;
+    int addr = (int)(p->mPawnKey & (PAWN_HASH_SIZE - 1)); // power-of-two size: & == %
 
     if (mPawnTT[addr].key == p->mPawnKey) {
 
