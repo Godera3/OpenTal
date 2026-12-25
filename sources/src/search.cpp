@@ -23,13 +23,13 @@ If not, see <http://www.gnu.org/licenses/>.
 
 const int cEngine::mscSnpDepth = 3;       // Standard depth for static null move pruning
 const int cEngine::mscRazorDepth = 4;     // Standard depth for razoring
-const int cEngine::mscFutDepth = 6;       // Standard depth for futility pruning
+const int cEngine::mscFutDepth = 8;       // Standard depth for futility pruning
 
 										  // this variable controls when evaluation function needs to be called for the sake of pruning
 const int cEngine::mscSelectiveDepth = Max(Max(mscSnpDepth, mscRazorDepth), mscFutDepth);
 
 const int cEngine::mscRazorMargin[5] = { 0, 300, 360, 420, 480 };  // Standard margins
-const int cEngine::mscFutMargin[7] = { 0, 100, 160, 220, 280, 340, 400 };  // Standard margins
+const int cEngine::mscFutMargin[9] = { 0, 100, 160, 220, 280, 340, 400, 460, 520 };  // Standard margins
 int cEngine::msLmrSize[2][MAX_PLY][MAX_MOVES];
 
 void cParam::InitAsymmetric(POS *p) {
@@ -86,8 +86,12 @@ void cEngine::InitSearch() { // static init function
 
 			int r = 0;
 
-			if (dp != 0 && mv != 0) // +-inf to int is undefined
-				r = (int)(log((double)dp) * log((double)Min(mv, 63)) / 2.0);
+			if (dp != 0 && mv != 0) { // +-inf to int is undefined
+				double d = log((double)dp) * log((double)Min(mv, 63)) / 1.75;
+				// reduce more aggressively at high depth, less at low depth
+				if (dp >= 12) d += (dp - 11) * 0.25;
+				r = (int)d;
+			}
 
 			msLmrSize[0][dp][mv] = r;     // zero window node
 			msLmrSize[1][dp][mv] = r - 1; // principal variation node (checking for pos. values is in `Search()`)
